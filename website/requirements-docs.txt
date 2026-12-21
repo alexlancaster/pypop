@@ -1,4 +1,4 @@
-myst_parser==5.2.0
+myst_parser==5.2.1
 pydata-sphinx-theme==0.25.0
 rst2pdf==0.105
 setuptools_scm==10.3.4
