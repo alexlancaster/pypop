@@ -9,23 +9,27 @@ include-pre-releases: false
 commitish: 'main'   # codespell:ignore commitish
 categories:
   - title: 'Features'
-    labels:
-      - 'feature'
-      - 'enhancement'
+    when:
+      labels:
+        - 'feature'
+        - 'enhancement'
   - title: 'Bug Fixes'
-    labels:
-      - 'fix'
-      - 'bugfix'
-      - 'bug'
-      - 'installation'
+    when:
+      labels:
+        - 'fix'
+        - 'bugfix'
+        - 'bug'
+        - 'installation'
   - title: 'Internal'
-    labels:
-      - 'github_actions'
-      - 'dependencies'
-      - 'internal'
+    when:
+      labels:
+        - 'github_actions'
+        - 'dependencies'
+        - 'internal'
   - title: 'Documentation'
-    labels:
-      - 'documentation'
+    when:
+      labels:
+        - 'documentation'
 exclude-labels:
   - 'skip-changelog'
 category-template: '### $TITLE'
