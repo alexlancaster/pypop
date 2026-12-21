@@ -44,9 +44,10 @@ categories:
       label: 'patch'
   - type: 'version-resolver'
     semver-increment: 'patch'
+  - type: 'pre-exclude'
+    when:
+      label: 'skip-changelog'
 
-exclude-labels:
-  - 'skip-changelog'
 category-template: '### $TITLE'
 change-template: '- $CHANGE_TITLE ([#$CHANGE_REFERENCE]($CHANGE_URL))'
 change-title-escapes: '\<*_&' # You can add # and @ to disable mentions, and add ` to disable code blocks.
