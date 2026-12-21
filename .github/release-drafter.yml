@@ -42,6 +42,9 @@ categories:
     semver-increment: 'patch'
     when:
       label: 'patch'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+
 exclude-labels:
   - 'skip-changelog'
 category-template: '### $TITLE'
