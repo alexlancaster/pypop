@@ -67,7 +67,7 @@ generate_matrix_entries() {
             | jq -nRc --arg ver "$CIBW_VERSION" '{"only": inputs, "os": "macos-15-intel", "cibw_version": $ver}' \
         && cibuildwheel --print-build-identifiers --platform macos --archs arm64 \
             | grep $GREP_FLAGS -E "$GREP_PATTERN" \
-            | jq -nRc --arg ver "$CIBW_VERSION" '{"only": inputs, "os": "macos-14", "cibw_version": $ver}' \
+            | jq -nRc --arg ver "$CIBW_VERSION" '{"only": inputs, "os": "macos-15", "cibw_version": $ver}' \
         && cibuildwheel --print-build-identifiers --platform windows \
             | grep $GREP_FLAGS -E "$GREP_PATTERN" \
             | jq -nRc --arg ver "$CIBW_VERSION" '{"only": inputs, "os": "windows-2022", "cibw_version": $ver}'
