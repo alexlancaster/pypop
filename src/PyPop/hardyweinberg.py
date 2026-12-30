@@ -43,10 +43,7 @@ from tempfile import TemporaryDirectory
 # import C module
 from PyPop import _Gthwe, _Pvalue, logger
 from PyPop.arlequin import ArlequinExactHWTest
-
-# FIXME: should remove the need for hardcoding a GENOTYPE_SEPARATOR
-# this can clash with a character within an allele identifier too easily
-from PyPop.utils import GENOTYPE_SEPARATOR, critical_exit, getStreamType
+from PyPop.utils import critical_exit, getStreamType
 
 use_scipy = False  # don't use scipy by default
 """If ``True`` use ``scipy`` to compute pvalue, rather than internal ``pval``"""
@@ -54,6 +51,73 @@ _chi2 = None  # define chi2 globally
 
 if use_scipy:
     from scipy.stats import chi2 as _chi2
+
+
+class Genotype(tuple):
+    """Immutable, canonical representation of an unphased diploid genotype.
+
+    Stores a pair of allele identifiers in sorted order ``(allele1, allele2)``
+    so that ``Genotype(a, b) == Genotype(b, a)`` without relying on a string
+    delimiter. Because ``Genotype`` subclasses :class:`tuple`, instances are
+    hashable, support unpacking, and accept arbitrary allele names including
+    characters such as ``~`` or ``:``.
+
+    Args:
+      allele1 (str): first allele identifier
+      allele2 (str): second allele identifier
+
+    Examples:
+      >>> g = Genotype("02~01", "01~01")
+      >>> g
+      Genotype('01~01', '02~01')
+      >>> g == Genotype("01~01", "02~01")
+      True
+      >>> a1, a2 = g
+      >>> (a1, a2)
+      ('01~01', '02~01')
+      >>> g.is_homozygote()
+      False
+      >>> Genotype("01~01", "01~01").is_homozygote()
+      True
+    """
+
+    __slots__ = ()
+
+    def __new__(cls, allele1, allele2):
+        """Create a canonically ordered genotype tuple.
+
+        Args:
+          allele1 (str): first allele identifier
+          allele2 (str): second allele identifier
+
+        Returns:
+          Genotype: canonical ``(min(allele1, allele2), max(allele1, allele2))``
+        """
+        if allele2 < allele1:
+            allele1, allele2 = allele2, allele1
+        return super().__new__(cls, (allele1, allele2))
+
+    @property
+    def allele1(self):
+        """First (lexicographically smaller) allele."""
+        return self[0]
+
+    @property
+    def allele2(self):
+        """Second (lexicographically larger) allele."""
+        return self[1]
+
+    def is_homozygote(self):
+        """Return ``True`` if both alleles are identical."""
+        return self[0] == self[1]
+
+    def __getnewargs__(self):
+        """Return arguments for reconstructing this instance during unpickling."""
+        return (self[0], self[1])
+
+    def __repr__(self):
+        """Return unambiguous string representation."""
+        return f"{type(self).__name__}({self[0]!r}, {self[1]!r})"
 
 
 class HardyWeinberg:
@@ -126,13 +190,14 @@ class HardyWeinberg:
         for allele in self.locusData:
             """Run through each tuple in the given genotype data and
       create dictionaries of observed alleles and genotypes."""
+            genotype = Genotype(allele[0], allele[1])
 
             if allele[0] not in self.observedAlleles:
                 self.observedAlleles.append(allele[0])
             if allele[1] not in self.observedAlleles:
                 self.observedAlleles.append(allele[1])
 
-            if allele[0] != allele[1]:
+            if not genotype.is_homozygote():
                 if allele[0] in self.hetsObservedByAllele:
                     self.hetsObservedByAllele[allele[0]] += 1
                 else:
@@ -142,7 +207,7 @@ class HardyWeinberg:
                 else:
                     self.hetsObservedByAllele[allele[1]] = 1
 
-            self.observedGenotypes.append(allele[0] + GENOTYPE_SEPARATOR + allele[1])
+            self.observedGenotypes.append(genotype)
 
         for allele in self.alleleCounts:
             """For each entry in the dictionary of allele counts
@@ -161,8 +226,7 @@ class HardyWeinberg:
             else:
                 self.observedGenotypeCounts[genotype] = 1
 
-            temp = genotype.split(GENOTYPE_SEPARATOR)
-            if temp[0] == temp[1]:
+            if genotype.is_homozygote():
                 self.totalHomsObs += 1
             else:
                 self.totalHetsObs += 1
@@ -176,18 +240,9 @@ class HardyWeinberg:
       - sorting the individual genotypes alphabetically"""
 
             for j in range(i, len(self.observedAlleles)):
-                if self.observedAlleles[i] < self.observedAlleles[j]:
-                    self.possibleGenotypes.append(
-                        self.observedAlleles[i]
-                        + GENOTYPE_SEPARATOR
-                        + self.observedAlleles[j]
-                    )
-                else:
-                    self.possibleGenotypes.append(
-                        self.observedAlleles[j]
-                        + GENOTYPE_SEPARATOR
-                        + self.observedAlleles[i]
-                    )
+                self.possibleGenotypes.append(
+                    Genotype(self.observedAlleles[i], self.observedAlleles[j])
+                )
 
         for genotype in self.possibleGenotypes:
             """Calculate expected genotype counts under HWP
@@ -198,25 +253,25 @@ class HardyWeinberg:
 
       - and build table of observed genotypes for each allele"""
 
-            temp = genotype.split(GENOTYPE_SEPARATOR)
-            if temp[0] == temp[1]:  # homozygote, N * pi * pi
+            allele1, allele2 = genotype
+            if genotype.is_homozygote():  # homozygote, N * pi * pi
                 self.expectedGenotypeCounts[genotype] = (
                     self.n
-                    * self.alleleFrequencies[temp[0]]
-                    * self.alleleFrequencies[temp[1]]
+                    * self.alleleFrequencies[allele1]
+                    * self.alleleFrequencies[allele2]
                 )
                 self.totalHomsExp += self.expectedGenotypeCounts[genotype]
             else:  # heterozygote, 2N * pi * pj
                 self.expectedGenotypeCounts[genotype] = (
                     2
                     * self.n
-                    * self.alleleFrequencies[temp[0]]
-                    * self.alleleFrequencies[temp[1]]
+                    * self.alleleFrequencies[allele1]
+                    * self.alleleFrequencies[allele2]
                 )
                 self.totalHetsExp += self.expectedGenotypeCounts[genotype]
 
                 for allele in self.observedAlleles:
-                    if allele == temp[0] or allele == temp[1]:
+                    if allele in (allele1, allele2):
                         if allele in self.hetsExpectedByAllele:
                             self.hetsExpectedByAllele[allele] += (
                                 self.expectedGenotypeCounts[genotype]
@@ -356,15 +411,15 @@ class HardyWeinberg:
             if self.expectedGenotypeCounts[genotype] >= self.lumpBelow:
                 # Count the common genotypes in categories by allele.
                 # Used to determine DoF for common genotypes later.
-                temp = genotype.split(GENOTYPE_SEPARATOR)
-                if temp[0] in self.counterA:
-                    self.counterA[temp[0]] += 1
+                allele1, allele2 = genotype
+                if allele1 in self.counterA:
+                    self.counterA[allele1] += 1
                 else:
-                    self.counterA[temp[0]] = 1
-                if temp[1] in self.counterA:
-                    self.counterA[temp[1]] += 1
+                    self.counterA[allele1] = 1
+                if allele2 in self.counterA:
+                    self.counterA[allele2] += 1
                 else:
-                    self.counterA[temp[1]] = 1
+                    self.counterA[allele2] = 1
 
                 if logger.isEnabledFor(logging.DEBUG):
                     logger.debug("Expected:")
@@ -689,25 +744,13 @@ class HardyWeinberg:
                 # increment id
                 genotypeId += 1
 
-                # need to check both permutations of key
-                key1 = f"{horiz}{GENOTYPE_SEPARATOR}{vert}"
-                key2 = f"{vert}{GENOTYPE_SEPARATOR}{horiz}"
+                key = Genotype(vert, horiz)
 
                 # get observed value
-                if key1 in self.observedGenotypeCounts:
-                    obs = self.observedGenotypeCounts[key1]
-                elif key2 in self.observedGenotypeCounts:
-                    obs = self.observedGenotypeCounts[key2]
-                else:
-                    obs = 0
+                obs = self.observedGenotypeCounts.get(key, 0)
 
                 # get expected value
-                if key1 in self.expectedGenotypeCounts:
-                    exp = self.expectedGenotypeCounts[key1]
-                elif key2 in self.expectedGenotypeCounts:
-                    exp = self.expectedGenotypeCounts[key2]
-                else:
-                    exp = 0.0
+                exp = self.expectedGenotypeCounts.get(key, 0.0)
 
                 stream.writeln()
                 stream.tagContents("observed", f"{obs}")
@@ -716,14 +759,10 @@ class HardyWeinberg:
                 stream.writeln()
 
                 # get and tag chisq and pvalue (if they exist)
-                if key1 in self.chisqByGenotype:
-                    stream.tagContents("chisq", f"{self.chisqByGenotype[key1]:4f}")
+                if key in self.chisqByGenotype:
+                    stream.tagContents("chisq", f"{self.chisqByGenotype[key]:4f}")
                     stream.writeln()
-                    stream.tagContents("pvalue", f"{self.pvalByGenotype[key1]:4f}")
-                elif key2 in self.chisqByGenotype:
-                    stream.tagContents("chisq", f"{self.chisqByGenotype[key2]:4f}")
-                    stream.writeln()
-                    stream.tagContents("pvalue", f"{self.pvalByGenotype[key2]:4f}")
+                    stream.tagContents("pvalue", f"{self.pvalByGenotype[key]:4f}")
                 else:
                     stream.emptytag("chisq", role="not-calculated")
                     stream.writeln()
@@ -731,13 +770,9 @@ class HardyWeinberg:
                 stream.writeln()
 
                 if self.flagChenTest:
-                    if key1 in self.chenPvalByGenotype:
+                    if key in self.chenPvalByGenotype:
                         stream.tagContents(
-                            "chenPvalue", f"{self.chenPvalByGenotype[key1]:4f}"
-                        )
-                    elif key2 in self.chenPvalByGenotype:
-                        stream.tagContents(
-                            "chenPvalue", f"{self.chenPvalByGenotype[key2]:4f}"
+                            "chenPvalue", f"{self.chenPvalByGenotype[key]:4f}"
                         )
                     else:
                         stream.emptytag("chenPvalue", role="not-calculated")
@@ -851,22 +886,12 @@ class HardyWeinbergGuoThompson(HardyWeinberg):
                 if vert > horiz:
                     continue
 
-                # need to check both permutations of key
-                key1 = f"{horiz}{GENOTYPE_SEPARATOR}{vert}"
-                key2 = f"{vert}{GENOTYPE_SEPARATOR}{horiz}"
-                if key1 in self.observedGenotypeCounts:
-                    output = f"{self.observedGenotypeCounts[key1]:>2} "
-                    # output = "%2s " % self.observedGenotypeCounts[key1]
-                elif key2 in self.observedGenotypeCounts:
-                    output = f"{self.observedGenotypeCounts[key2]:>2} "
-                    # output = "%2s " % self.observedGenotypeCounts[key2]
-                else:
-                    output = f"{'0':>2} "
-                    # output = "%2s " % "0"
+                key = Genotype(vert, horiz)
+                count = self.observedGenotypeCounts.get(key, 0)
 
-                self.flattenedMatrix.append(int(output))
-                self.flattenedMatrixNames.append(key2)
-                self.totalGametes += int(output)
+                self.flattenedMatrix.append(count)
+                self.flattenedMatrixNames.append(key)
+                self.totalGametes += count
 
     def dumpTable(self, locusName, stream, allelelump=0):
         """Output table to stream.
@@ -1209,7 +1234,7 @@ def pval(chisq, dof):
 def _chen_statistic(genotype, alleleFreqs, genotypes, total_gametes):
     total_indivs = total_gametes / 2
 
-    allele1, allele2 = genotype.split(GENOTYPE_SEPARATOR)
+    allele1, allele2 = genotype
     p_i = alleleFreqs[allele1]
     p_j = alleleFreqs[allele2]
 
@@ -1217,14 +1242,8 @@ def _chen_statistic(genotype, alleleFreqs, genotypes, total_gametes):
     p_ij = genotypes[genotype] / float(total_indivs)
 
     # get homozygous genotype frequencies, set to 0.0 if they aren't seen
-    try:
-        p_ii = genotypes[allele1 + GENOTYPE_SEPARATOR + allele1] / float(total_indivs)
-    except KeyError:
-        p_ii = 0.0
-    try:
-        p_jj = genotypes[allele2 + GENOTYPE_SEPARATOR + allele2] / float(total_indivs)
-    except KeyError:
-        p_jj = 0.0
+    p_ii = genotypes.get(Genotype(allele1, allele1), 0) / float(total_indivs)
+    p_jj = genotypes.get(Genotype(allele2, allele2), 0) / float(total_indivs)
 
     if allele1 != allele2:
         # heterozygote case
