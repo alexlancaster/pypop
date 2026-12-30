@@ -433,14 +433,14 @@ class StringMatrix(Sequence):
         else:
             msg = "index is not a tuple"
             raise IndexError(msg)
-        if type(value) is tuple:
+        if isinstance(value, tuple):
             value1, value2 = value
-        elif type(value) is str:
+        elif isinstance(value, str):
             # don't need to do anything
             pass
         else:
             msg = "value being assigned is not a tuple"
-            raise ValueError(msg)
+            raise ValueError(msg)  # noqa: TRY004
 
         if colName in self.colList:
             # find the location in order in the array

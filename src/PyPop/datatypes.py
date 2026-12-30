@@ -39,6 +39,73 @@ import string
 from PyPop import logger
 
 
+class Genotype(tuple):
+    """Immutable, canonical representation of an unphased diploid genotype.
+
+    Stores a pair of allele identifiers in sorted order ``(allele1, allele2)``
+    so that ``Genotype(a, b) == Genotype(b, a)`` without relying on a string
+    delimiter. Because ``Genotype`` subclasses :class:`tuple`, instances are
+    hashable, support unpacking, and accept arbitrary allele names including
+    characters such as ``~`` or ``:``.
+
+    Args:
+      allele1 (str): first allele identifier
+      allele2 (str): second allele identifier
+
+    Examples:
+      >>> g = Genotype("02~01", "01~01")
+      >>> g
+      Genotype('01~01', '02~01')
+      >>> g == Genotype("01~01", "02~01")
+      True
+      >>> a1, a2 = g
+      >>> (a1, a2)
+      ('01~01', '02~01')
+      >>> g.is_homozygote()
+      False
+      >>> Genotype("01~01", "01~01").is_homozygote()
+      True
+    """
+
+    __slots__ = ()
+
+    def __new__(cls, allele1, allele2):
+        """Create a canonically ordered genotype tuple.
+
+        Args:
+          allele1 (str): first allele identifier
+          allele2 (str): second allele identifier
+
+        Returns:
+          Genotype: canonical ``(min(allele1, allele2), max(allele1, allele2))``
+        """
+        if allele2 < allele1:
+            allele1, allele2 = allele2, allele1
+        return super().__new__(cls, (allele1, allele2))
+
+    @property
+    def allele1(self):
+        """First (lexicographically smaller) allele."""
+        return self[0]
+
+    @property
+    def allele2(self):
+        """Second (lexicographically larger) allele."""
+        return self[1]
+
+    def is_homozygote(self):
+        """Return ``True`` if both alleles are identical."""
+        return self[0] == self[1]
+
+    def __getnewargs__(self):
+        """Return arguments for reconstructing this instance during unpickling."""
+        return (self[0], self[1])
+
+    def __repr__(self):
+        """Return unambiguous string representation."""
+        return f"{type(self).__name__}({self[0]!r}, {self[1]!r})"
+
+
 class Genotypes:
     """Stores genotypes and caches basic genotype statistics.
 
@@ -160,11 +227,8 @@ class Genotypes:
                     untypedIndividuals += 1
                     continue
 
-                # save alleles as a tuple, sorted alphabetically
-                if allele2 < allele1:
-                    self.locusTable[locus].append((allele2, allele1))
-                else:
-                    self.locusTable[locus].append((allele1, allele2))
+                # save alleles as a canonically sorted Genotype
+                self.locusTable[locus].append(Genotype(allele1, allele2))
 
                 logger.debug("%s %s, %d", allele1, allele2, self.total)
 
@@ -307,9 +371,9 @@ class Genotypes:
             lumpValue (int): the specified amount of lumping (Default: ``0``).
 
         Returns:
-            list: a list genotypes consisting of 2-tuples which
-            contain each of the alleles for that individual in the
-            list.
+            list: a list of :class:`Genotype` 2-tuples which
+            contain each of the alleles for that individual in
+            canonical sorted order.
         """
         # need to recalculate values
         if lumpValue != 0:
@@ -334,7 +398,7 @@ class Genotypes:
                 allele1, allele2 = li
                 newAllele1 = "lump" if allele1 in listLumped else allele1
                 newAllele2 = "lump" if allele2 in listLumped else allele2
-                newTable.append((newAllele1, newAllele2))
+                newTable.append(Genotype(newAllele1, newAllele2))
 
             return newTable
         # returns a clone of the list, so that this instance variable
@@ -345,8 +409,8 @@ class Genotypes:
         """Get the genotyped data for all loci.
 
         Returns:
-           dict: keyed by locus name of lists of 2-tuples as defined
-           by :meth:`getLocusDataAt()`
+           dict: keyed by locus name of lists of :class:`Genotype` 2-tuples
+           as defined by :meth:`getLocusDataAt()`
 
         """
         return self.locusTable

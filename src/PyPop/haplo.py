@@ -52,14 +52,65 @@ import numpy as np
 # import the Python-to-C module wrappers
 from PyPop import _Emhaplofreq, _Haplostats, logger
 from PyPop.arlequin import ArlequinBatch
-from PyPop.datatypes import checkIfSequenceData, getLocusPairs
+from PyPop.datatypes import Genotype, checkIfSequenceData, getLocusPairs
 from PyPop.utils import (
     GENOTYPE_SEPARATOR,
     GENOTYPE_TERMINATOR,
     XMLOutputStream,
-    appendTo2dList,
     critical_exit,
+    natural_sort_key,
 )
+
+_EMHAPLOFREQ_FALLBACK_SEPARATORS = (
+    "\x1f",  # ASCII Unit Separator
+    "\x1e",  # ASCII Record Separator
+    "\x1d",  # ASCII Group Separator
+    "\x1c",  # ASCII File Separator
+    *(
+        chr(code)
+        for code in range(1, 32)
+        if chr(code) not in "\t\n\v\f\r\x1c\x1d\x1e\x1f"
+    ),
+)
+
+
+def _select_emhaplofreq_separator(genotypes):
+    """Select a single-byte separator not present in any allele string.
+
+    The ``_Emhaplofreq`` C extension expects a single-byte delimiter appended
+    to each allele when building haplotype strings internally.  When no allele
+    contains ``GENOTYPE_SEPARATOR`` (and ``GENOTYPE_SEPARATOR`` matches
+    ``GENOTYPE_TERMINATOR``), that separator is reused directly at the C
+    boundary.  Otherwise an unused single-byte ASCII control character is
+    selected so alleles containing ``GENOTYPE_SEPARATOR`` are not split by the
+    C extension, and the separator is translated back to ``GENOTYPE_SEPARATOR``
+    in the emitted XML.
+
+    Args:
+        genotypes (list): sequence of per-individual tuples of
+            :class:`~PyPop.datatypes.Genotype` objects.
+
+    Returns:
+        str: a single-byte separator character guaranteed not to appear in any
+            allele of ``genotypes``.
+
+    Raises:
+        ValueError: if no collision-free single-byte separator is available.
+    """
+    alleles = {allele for row in genotypes for genotype in row for allele in genotype}
+    if (
+        len(GENOTYPE_SEPARATOR) == 1
+        and GENOTYPE_SEPARATOR == GENOTYPE_TERMINATOR
+        and all(GENOTYPE_SEPARATOR not in allele for allele in alleles)
+    ):
+        return GENOTYPE_SEPARATOR
+
+    for candidate in _EMHAPLOFREQ_FALLBACK_SEPARATORS:
+        if all(candidate not in allele for allele in alleles):
+            return candidate
+
+    msg = "Unable to find a collision-free single-byte separator for _Emhaplofreq"
+    raise ValueError(msg)
 
 
 class Haplo:
@@ -215,25 +266,29 @@ class Emhaplofreq(Haplo):
             logger.debug("%d %d", lociCount, self._Emhaplofreq.MAX_LOCI)
 
             if lociCount <= self._Emhaplofreq.MAX_LOCI:
-                # filter-out all individual untyped at any position
-                # subMatrix = appendTo2dList(self.matrix.filterOut(group, self.untypedAllele), ':')
-                subMatrix = appendTo2dList(
-                    self.matrix.filterOut(group, self.untypedAllele), GENOTYPE_SEPARATOR
-                )
+                # filter-out all individuals untyped at any position and represent
+                # each individual's multi-locus data using Genotype instances
+                filtered_rows = self.matrix.filterOut(group, self.untypedAllele)
+                genotypes = [
+                    tuple(
+                        Genotype(str(row[2 * i]), str(row[2 * i + 1]))
+                        for i in range(lociCount)
+                    )
+                    for row in filtered_rows
+                ]
 
                 # calculate the new number of individuals emhaplofreq is
                 # being run on
-                groupNumIndiv = len(subMatrix)
+                groupNumIndiv = len(genotypes)
 
                 if logger.isEnabledFor(logging.DEBUG):
                     logger.debug("key for matrix: %s", group)
-                    logger.debug("subMatrix: %s", subMatrix)
+                    logger.debug("genotypes: %s", genotypes)
                     logger.debug("dump matrix in form for command-line input")
-                    for line in range(len(subMatrix)):
-                        theline = subMatrix[line]
+                    for row in genotypes:
                         outLine = "dummyid "
-                        for allele in range(len(theline)):
-                            outLine += f"{theline[allele]} "
+                        for genotype in row:
+                            outLine += f"{genotype.allele1} {genotype.allele2} "
                         logger.debug(outLine)
 
                 fp.write("\n")
@@ -251,17 +306,19 @@ class Emhaplofreq(Haplo):
                 else:
                     lociAttr = f'loci="{group}"'
 
-                # check maximum length of allele
+                # check maximum allele byte length against C NAME_LEN buffer
+                # (reserving 1 byte for the C separator and 1 byte for NUL)
+                maxAllowedLength = self._Emhaplofreq.NAME_LEN - 2
                 maxAlleleLength = 0
-                for line in range(len(subMatrix)):
-                    theline = subMatrix[line]
-                    for allelePos in range(len(theline)):
-                        allele = theline[allelePos]
-                        maxAlleleLength = max(len(allele), maxAlleleLength)
-                        if len(allele) > (self._Emhaplofreq.NAME_LEN) - 2:
-                            print(
-                                f"WARNING: '{allele}' ({len(allele)}) exceeds max allele length ({self._Emhaplofreq.NAME_LEN - 2}) for LD and haplo est in {lociAttr}"
-                            )
+                for row in genotypes:
+                    for genotype in row:
+                        for allele in genotype:
+                            allele_len = len(allele.encode("utf-8"))
+                            maxAlleleLength = max(allele_len, maxAlleleLength)
+                            if allele_len > maxAllowedLength:
+                                print(
+                                    f"WARNING: '{allele}' ({allele_len}) exceeds max allele length ({maxAllowedLength}) for LD and haplo est in {lociAttr}"
+                                )
 
                 if groupNumIndiv > self._Emhaplofreq.MAX_ROWS:
                     fp.write(
@@ -278,13 +335,13 @@ class Emhaplofreq(Haplo):
                         )
                     )
                     continue
-                if maxAlleleLength > (self._Emhaplofreq.NAME_LEN - 2):
+                if maxAlleleLength > maxAllowedLength:
                     fp.write(
                         '<group {} role="max-allele-length-exceeded" {} {}>{}</group>{}'.format(
                             modeAttr,
                             lociAttr,
                             haploAttr,
-                            self._Emhaplofreq.NAME_LEN - 2,
+                            maxAllowedLength,
                             "\n",
                         )
                     )
@@ -317,6 +374,14 @@ class Emhaplofreq(Haplo):
                 )
                 fp.write("\n")
 
+                # serialize structured Genotype pairs into separator-delimited
+                # strings only at the C extension boundary
+                c_sep = _select_emhaplofreq_separator(genotypes)
+                subMatrix = [
+                    [f"{allele}{c_sep}" for genotype in row for allele in genotype]
+                    for row in genotypes
+                ]
+
                 with TemporaryDirectory() as tmp:
                     # generates temporary directory and filename, and cleans-up after block ends
                     # need to convert from pathlib to string for C function
@@ -335,14 +400,17 @@ class Emhaplofreq(Haplo):
                         numPermuInitCond,
                         permutationPrintFlag,
                         testing,
-                        GENOTYPE_SEPARATOR,
-                        GENOTYPE_TERMINATOR,
+                        c_sep,
+                        c_sep,
                     )
 
                     # read the generated contents of the temporary XML file
                     with open(xml_tmp_filename) as tmp_fp:
+                        xml_output = tmp_fp.read()
+                        if c_sep != GENOTYPE_SEPARATOR:
+                            xml_output = xml_output.replace(c_sep, GENOTYPE_SEPARATOR)
                         # copy XML output file to our StringIO
-                        fp.write(tmp_fp.read())
+                        fp.write(xml_output)
 
                 fp.write("</group>")
 
@@ -779,19 +847,46 @@ class Haplostats(Haplo):
         if len(weight) != n_subject:
             critical_exit("Length of weight != number of subjects (nrow of geno)")
 
-        temp_geno = geno.convertToInts()  # simulates setupGeno
-        geno_vec = temp_geno.flattenCols()  # gets the columns as integers
-
+        # represent per-locus genotypes internally with Genotype objects while
+        # retaining raw column order when integer-encoding for _Haplostats
+        locus_genotypes = {}
         n_alleles = []
         allele_labels = []
+        geno_vec = []
 
         for locus in geno.colList:
-            unique_alleles = geno.getUniqueAlleles(locus)
+            raw_pairs = [(str(a1), str(a2)) for a1, a2 in geno[locus]]
+            genotypes = [Genotype(a1, a2) for a1, a2 in raw_pairs]
+            locus_genotypes[locus] = genotypes
+
+            unique_alleles = sorted(
+                dict.fromkeys(allele for g in genotypes for allele in g),
+                key=natural_sort_key,
+            )
             allele_labels.append(unique_alleles)
             n_alleles.append(len(unique_alleles))
 
+            allele_to_int = {
+                allele: idx for idx, allele in enumerate(unique_alleles, start=1)
+            }
+            # flatten column-major (all allele_1 values, then all allele_2 values)
+            # preserving original column order for deterministic RNG parity
+            geno_vec.extend(allele_to_int[a1] for a1, _ in raw_pairs)
+            geno_vec.extend(allele_to_int[a2] for _, a2 in raw_pairs)
+
         # Compute the max number of pairs of haplotypes over all subjects
-        max_pairs = temp_geno.countPairs()
+        max_pairs = [
+            1
+            << max(
+                sum(
+                    not locus_genotypes[locus][subject_idx].is_homozygote()
+                    for locus in geno.colList
+                )
+                - 1,
+                0,
+            )
+            for subject_idx in range(n_subject)
+        ]
         max_haps = 2 * sum(max_pairs)
 
         # FIXME: do we need this?
@@ -970,11 +1065,10 @@ class Haplostats(Haplo):
         self.stream.writeln()
 
         for i in range(n_u_hap):
-            hapname = ""
-            for j in range(n_loci):
-                hapname += f"{haplotype[i, j]}"
-                if j < n_loci - 1:
-                    hapname += GENOTYPE_SEPARATOR
+            # retain GENOTYPE_SEPARATOR only when formatting XML haplotype names
+            hapname = GENOTYPE_SEPARATOR.join(
+                f"{haplotype[i, j]}" for j in range(n_loci)
+            )
 
             self.stream.opentag("haplotype", name=hapname)
             self.stream.tagContents("frequency", str(hap_prob[i]))

@@ -43,6 +43,7 @@ from tempfile import TemporaryDirectory
 # import C module
 from PyPop import _Gthwe, _Pvalue, logger
 from PyPop.arlequin import ArlequinExactHWTest
+from PyPop.datatypes import Genotype
 from PyPop.utils import critical_exit, getStreamType
 
 use_scipy = False  # don't use scipy by default
@@ -51,73 +52,6 @@ _chi2 = None  # define chi2 globally
 
 if use_scipy:
     from scipy.stats import chi2 as _chi2
-
-
-class Genotype(tuple):
-    """Immutable, canonical representation of an unphased diploid genotype.
-
-    Stores a pair of allele identifiers in sorted order ``(allele1, allele2)``
-    so that ``Genotype(a, b) == Genotype(b, a)`` without relying on a string
-    delimiter. Because ``Genotype`` subclasses :class:`tuple`, instances are
-    hashable, support unpacking, and accept arbitrary allele names including
-    characters such as ``~`` or ``:``.
-
-    Args:
-      allele1 (str): first allele identifier
-      allele2 (str): second allele identifier
-
-    Examples:
-      >>> g = Genotype("02~01", "01~01")
-      >>> g
-      Genotype('01~01', '02~01')
-      >>> g == Genotype("01~01", "02~01")
-      True
-      >>> a1, a2 = g
-      >>> (a1, a2)
-      ('01~01', '02~01')
-      >>> g.is_homozygote()
-      False
-      >>> Genotype("01~01", "01~01").is_homozygote()
-      True
-    """
-
-    __slots__ = ()
-
-    def __new__(cls, allele1, allele2):
-        """Create a canonically ordered genotype tuple.
-
-        Args:
-          allele1 (str): first allele identifier
-          allele2 (str): second allele identifier
-
-        Returns:
-          Genotype: canonical ``(min(allele1, allele2), max(allele1, allele2))``
-        """
-        if allele2 < allele1:
-            allele1, allele2 = allele2, allele1
-        return super().__new__(cls, (allele1, allele2))
-
-    @property
-    def allele1(self):
-        """First (lexicographically smaller) allele."""
-        return self[0]
-
-    @property
-    def allele2(self):
-        """Second (lexicographically larger) allele."""
-        return self[1]
-
-    def is_homozygote(self):
-        """Return ``True`` if both alleles are identical."""
-        return self[0] == self[1]
-
-    def __getnewargs__(self):
-        """Return arguments for reconstructing this instance during unpickling."""
-        return (self[0], self[1])
-
-    def __repr__(self):
-        """Return unambiguous string representation."""
-        return f"{type(self).__name__}({self[0]!r}, {self[1]!r})"
 
 
 class HardyWeinberg:
@@ -190,7 +124,11 @@ class HardyWeinberg:
         for allele in self.locusData:
             """Run through each tuple in the given genotype data and
       create dictionaries of observed alleles and genotypes."""
-            genotype = Genotype(allele[0], allele[1])
+            genotype = (
+                allele
+                if isinstance(allele, Genotype)
+                else Genotype(allele[0], allele[1])
+            )
 
             if allele[0] not in self.observedAlleles:
                 self.observedAlleles.append(allele[0])
