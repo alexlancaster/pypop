@@ -8,6 +8,7 @@ permissions:
 
 jobs:
   pr-labeler:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read # for TimonVS/pr-labeler-action to read config file
       pull-requests: write # for TimonVS/pr-labeler-action to add labels in PR
