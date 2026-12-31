@@ -709,8 +709,7 @@ chain (MCMC). In addition, two measures (Chen and Diff) of the
 goodness of it of individual genotypes are reported under this
 option :cite:p:`chen_hardyweinberg_1999`.  By default this section
 is not enabled. This is a different implementation to the
-:program:`Arlequin` version listed in :ref:`config-advanced`,
-below.
+:program:`Arlequin` version.
 
 -  ``dememorizationSteps``
 
@@ -819,10 +818,11 @@ be required for data that has sample identifiers as in
 above) and ``validPopFields`` (described below) will need to be
 modified.
 
-.. deprecated:: 1.0.0
-   The sections ``[Arlequin]`` and
-   ``[HardyWeinbergGuoThompsonArlequin]`` related to the
-   :program:`Arlequin` program as they are currently unmaintained.
+.. warning::
+
+   Documentation and code related to the ``Arlequin`` program wrappers
+   were removed in 1.5.0, as the version of Arlequin accessed via the
+   wrappers is now obsolete.
 
 .. _general-advanced-options:
 
@@ -931,44 +931,6 @@ modified.
    logged to the XML output file, this is disabled by default.
    **[Default:** ``0`` **(i.e. OFF)]**.
 
-.. deprecated:: 1.0.0
-    currently unmaintained and untested.
-
-   ``[Arlequin]`` extra section
-
-   This section sets characteristics of the :program:`Arlequin`
-   application if it has been installed (it must be installed
-   separately from PyPop as we cannot distribute it). The options
-   in this section are only used when a test requiring
-   :program:`Arlequin`, such as it's implementation of Guo and
-   Thompson's :cite:yearpar:`guo_performing_1992` Hardy-Weinberg
-   exact test is invoked (see below).
-
-   -  ``arlequinExec``
-
-      This option specifies where to find the :program:`Arlequin`
-      executable on your system. The default assumes it is on your
-      system path. **[Default:** :file:`arlecore.exe` **]**
-
-   ``[HardyWeinbergGuoThompsonArlequin]`` extra section
-
-   When this section is present, :program:`Arlequin`'s implementation of the
-   Hardy-Weinberg exact test is run, using a Monte-Carlo Markov Chain
-   implementation. By default this section is not enabled.
-
-   -  ``markovChainStepsHW``
-
-      Length of steps in the Markov chain **[Default: 2500000]**.
-
-   -  ``markovChainDememorisationStepsHW``
-
-      Number of steps of to “burn-in” the Markov chain before statistics
-      are collected.\ **[Default:** ``5000`` **]**
-
-   The default values for options described above have proved to be
-   optimal for us and if the options are not provided these defaults
-   will be used.  If you change the values and have problems,
-   :ref:`please let us know <guide-contributing-bug-report>`.
 
 Advanced filtering sections
 ---------------------------

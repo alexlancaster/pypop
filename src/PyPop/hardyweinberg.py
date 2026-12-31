@@ -42,7 +42,6 @@ from tempfile import TemporaryDirectory
 
 # import C module
 from PyPop import _Gthwe, _Pvalue, logger
-from PyPop.arlequin import ArlequinExactHWTest
 
 # FIXME: should remove the need for hardcoding a GENOTYPE_SEPARATOR
 # this can clash with a character within an allele identifier too easily
@@ -1076,113 +1075,6 @@ class HardyWeinbergEnumeration(HardyWeinbergGuoThompson):
                 stream.writeln()
         stream.closetag("hardyweinbergEnumeration")
         self.HweEnumProcess.cleanup()
-
-
-class HardyWeinbergGuoThompsonArlequin:
-    """Arlequin implementation of the Guo & Thompson algorithm.
-
-    .. deprecated:: 1.0.0
-
-    This class extracts the Hardy-Weinberg (HW) statistics using the
-    Arlequin implementation of the HW exact test, by the following:
-
-    1. creates a subdirectory ``arlequinRuns`` in which all the Arlequin
-       specific files are generated;
-
-    2. then the specified arlequin executable is run, generating the
-       Arlequin output HTML files (``*.htm``);
-
-    3. the Arlequin output is then parsed for the relevant statistics;
-
-    4. lastly, the  ``arlequinRuns`` directory is removed.
-
-    Since the directory name ``arlequinRuns`` is currently hardcoded, this
-    has the consequence that this class cannot be invoked concurrently.
-
-    Args:
-       matrix (StringMatrix): matrix to extract locus from
-       locusName (str): locus to use
-       arlequinExec (str): name of Arlequin executable
-       markovChainStepsHW (int): number of steps to use in Markov chain (default: ``100000``).
-       markovChainDememorisationStepsHW (int): "Burn-in" time for Markov chain (default: ``1000``).
-       untypedAllele (str): untyped allele identifier
-
-    """
-
-    def __init__(
-        self,
-        matrix=None,
-        locusName=None,
-        arlequinExec="arlecore.exe",
-        markovChainStepsHW=100000,
-        markovChainDememorisationStepsHW=1000,
-        untypedAllele="****",
-    ):
-        self.matrix = matrix
-        self.locusName = locusName
-        self.arlequinExec = arlequinExec
-        self.markovChainStepsHW = markovChainStepsHW
-        self.markovChainDememorisationStepsHW = markovChainDememorisationStepsHW
-
-        self.untypedAllele = untypedAllele
-        self.noDataFlag = 0
-
-        # if no data, don't run analysis
-        if len(self.matrix.filterOut(self.locusName, self.untypedAllele)) > 0:
-            arlequin = ArlequinExactHWTest(
-                matrix=self.matrix,
-                lociList=[self.locusName],
-                arlequinExec=self.arlequinExec,
-                markovChainStepsHW=self.markovChainStepsHW,
-                markovChainDememorisationStepsHW=self.markovChainDememorisationStepsHW,
-                untypedAllele=self.untypedAllele,
-            )
-
-            self.output = arlequin.getHWExactTest()
-            arlequin.cleanup()
-
-        else:
-            self.noDataFlag = 1
-
-    def serializeTo(self, stream):
-        """Serialize output to stream.
-
-        Args:
-           stream (XMLOutputStream): stream to serialize to
-        """
-        if self.noDataFlag:
-            stream.emptytag("hardyweinbergGuoThompsonArlequin", role="no-data")
-            stream.writeln()
-
-        else:
-            logger.debug(self.output)
-
-            # if this is monomorphic locus, can't do HW exact testwith
-            # Arlequin, return an empty tag with role='monomorphic'
-
-            if self.output["1"] == "monomorphic":
-                stream.emptytag("hardyweinbergGuoThompsonArlequin", role="monomorphic")
-                stream.writeln()
-
-            else:
-                # only one locus done at a time from output
-                _genos, obsHet, expHet, pvalue, stddev, steps = self.output["1"]
-
-                # generate output section
-                stream.opentag("hardyweinbergGuoThompsonArlequin")
-                stream.writeln()
-                stream.tagContents("obs-hetero", f"{obsHet:4f}")
-                stream.writeln()
-                stream.tagContents("exp-hetero", f"{expHet:4f}")
-                stream.writeln()
-                stream.tagContents("pvalue", f"{pvalue:4f}")
-                stream.writeln()
-                stream.tagContents("stddev", f"{stddev:4f}")
-                stream.writeln()
-                stream.tagContents("steps", f"{steps}")
-                stream.writeln()
-                stream.closetag("hardyweinbergGuoThompsonArlequin")
-                stream.writeln()
 
 
 def pval(chisq, dof):
