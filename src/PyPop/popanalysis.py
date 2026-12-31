@@ -98,7 +98,6 @@ from PyPop.hardyweinberg import (
     HardyWeinberg,
     HardyWeinbergEnumeration,
     HardyWeinbergGuoThompson,
-    HardyWeinbergGuoThompsonArlequin,
 )
 from PyPop.homozygosity import (
     HomozygosityEWSlatkinExact,
@@ -1016,50 +1015,6 @@ class Main:
                     critical_exit(
                         "alleleLump: require comma-separated list of integers"
                     )
-
-            if self.config.has_section("HardyWeinbergGuoThompsonArlequin"):
-                # default location for Arlequin executable
-                arlequinExec = "arlecore.exe"
-
-                if self.config.has_section("Arlequin"):
-                    try:
-                        arlequinExec = self.config.get("Arlequin", "arlequinExec")
-                    except NoOptionError:
-                        logger.info(
-                            "Location to Arlequin executable file not given: assume `arlecore.exe' is in user's PATH"
-                        )
-                        # print(
-                        #    "LOG: Location to Arlequin executable file not given: assume `arlecore.exe' is in user's PATH"
-                        # )
-
-                try:
-                    markovChainStepsHW = self.config.getint(
-                        "HardyWeinbergGuoThompsonArlequin", "markovChainStepsHW"
-                    )
-                except NoOptionError:
-                    samplingNum = 100000
-                except ValueError:
-                    critical_exit("require integer value")
-
-                try:
-                    markovChainDememorisationStepsHW = self.config.getint(
-                        "HardyWeinbergGuoThompsonArlequin",
-                        "markovChainDememorisationStepsHW",
-                    )
-                except NoOptionError:
-                    samplingNum = 100000
-                except ValueError:
-                    critical_exit("require integer value")
-
-                hwArlequin = HardyWeinbergGuoThompsonArlequin(
-                    self.input.getIndividualsData(),
-                    locusName=locus,
-                    arlequinExec=arlequinExec,
-                    markovChainStepsHW=markovChainStepsHW,
-                    markovChainDememorisationStepsHW=markovChainDememorisationStepsHW,
-                    untypedAllele=self.untypedAllele,
-                )
-                hwArlequin.serializeTo(self.xmlStream)
 
             # parse [HomozygosityEWSlatkinExact] section: this makes
             # sense for both genotype *and* allele count data.

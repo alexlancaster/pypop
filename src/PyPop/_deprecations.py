@@ -67,11 +67,17 @@ deprecated_modules = {
         "reason": "The :class:`~PyPop.datatypes.Genotypes` class now holds allele count data as pseudo-genotype matrix.",
         "removed": "1.4.2",
     },
-    "PyPop.Arlequin": {
-        "new": "PyPop.arlequin",
-        "reason": "Lowercased for PEP8 compliance.",
-        "deprecated": "1.0.0",
-        "removal": "1.5.0",
+    "PyPop.arlequin": {
+        "reason": "Deprecated since 1.0.0. Only worked on obsolete version of Arlequin.",
+        "removed": "1.5.0",
+    },
+    "PyPop.haplo.HaploArlequin": {
+        "reason": "Deprecated since 1.0.0. Only worked on obsolete version of Arlequin.",
+        "removed": "1.5.0",
+    },
+    "PyPop.hardyweinberg.HardyWeinbergGuoThompsonArlequin": {
+        "reason": "Deprecated since 1.0.0. Only worked on obsolete version of Arlequin.",
+        "removed": "1.5.0",
     },
     "PyPop.DataTypes": {
         "new": "PyPop.datatypes",
