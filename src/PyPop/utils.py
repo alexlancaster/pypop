@@ -220,7 +220,15 @@ class XMLOutputStream(TextOutputStream):
 class GenotypeMatrix(Sequence):
     """Matrix of strings and other metadata from input file to PyPop.
 
-    ``StringMatrix`` is a subclass of
+    .. py:class:: PyPop.utils.StringMatrix
+       :canonical: PyPop.utils.GenotypeMatrix
+
+       .. deprecated:: 1.5.0
+
+          Use :class:`~PyPop.utils.GenotypeMatrix` instead. This deprecated
+          alias will be removed in PyPop 1.6.0.
+
+    ``GenotypeMatrix`` is a subclass of
     :class:`collections.abc.Sequence` and represents genotype or
     locus-based data in a row-oriented matrix structure with
     NumPy-style indexing and sequence semantics. Rows correspond to
@@ -246,7 +254,7 @@ class GenotypeMatrix(Sequence):
     Examples:
        Create a matrix of two individuals with two loci and assign genotype data:
 
-       >>> matrix = StringMatrix(2, ["A", "B"])
+       >>> matrix = GenotypeMatrix(2, ["A", "B"])
        >>> matrix [0, "A"] = ("A0_1", "A0_2")
        >>> matrix [1, "A"] = ("A1_1", "A1_2")
        >>> matrix [0, "B"] = ("B0_1", "B0_2")
@@ -266,7 +274,7 @@ class GenotypeMatrix(Sequence):
        String representation:
 
        >>> print (matrix)
-       StringMatrix([['A0_1', 'A0_2', 'B0_1', 'B0_2'],
+       GenotypeMatrix([['A0_1', 'A0_2', 'B0_1', 'B0_2'],
               ['A1_1', 'A1_2', 'B1_1', 'B1_2']], dtype=object)
 
        Copying the matrix:
@@ -327,7 +335,7 @@ class GenotypeMatrix(Sequence):
     def __len__(self):
         """Get number of rows (individuals) in the matrix.
 
-        This allows ``StringMatrix`` instances to be used with
+        This allows ``GenotypeMatrix`` instances to be used with
         `len()`, iteration, and other Python sequence protocols.
 
         Returns:
@@ -346,7 +354,7 @@ class GenotypeMatrix(Sequence):
            memo (dict): opaque object
 
         Returns:
-          StringMatrix: copy of the matrix
+          GenotypeMatrix: copy of the matrix
 
         """
         return self.copy()
@@ -355,7 +363,7 @@ class GenotypeMatrix(Sequence):
         """Get slice (overrides built-in).
 
         Warning:
-          Currently not supported for :class:`StringMatrix`
+          Currently not supported for :class:`GenotypeMatrix`
 
         """
         msg = "slices not currently supported"
@@ -510,7 +518,7 @@ class GenotypeMatrix(Sequence):
         """Make a (deep) copy.
 
         Return:
-            StringMatrix: a deep copy of the current object
+            GenotypeMatrix: a deep copy of the current object
         """
         # FIXME: currently this goes via the constructor, not sure if
         # there is a better way of doing this
@@ -526,11 +534,11 @@ class GenotypeMatrix(Sequence):
         return thecopy
 
     def getNewStringMatrix(self, key):
-        """Create new StringMatrix containing specified loci.
+        """Create new GenotypeMatrix containing specified loci.
 
         Note:
           The format of the keys is identical to :meth:`__getitem__`
-          except that it returns a full ``StringMatrix`` instance
+          except that it returns a full ``GenotypeMatrix`` instance
           which includes all metadata
 
         Args:
@@ -538,7 +546,7 @@ class GenotypeMatrix(Sequence):
             ``locus1:locus2`` format
 
         Returns:
-           StringMatrix: full instance
+           GenotypeMatrix: full instance
 
         Raises:
            KeyError: if locus can not be found.
@@ -614,7 +622,7 @@ class GenotypeMatrix(Sequence):
           haplo-stats module
 
         Returns:
-          StringMatrix: matrix where the original allele names are now
+          GenotypeMatrix: matrix where the original allele names are now
           represented by integers
 
         """
@@ -717,23 +725,23 @@ class GenotypeMatrix(Sequence):
           Return a new matrix with the column vector with the alleles
           for each genotype concatenated like so:
 
-          >>> matrix = StringMatrix(2, ["A", "B"])
+          >>> matrix = GenotypeMatrix(2, ["A", "B"])
           >>> matrix[0, "A"] = ("A01", "A02")
           >>> matrix[1, "A"] = ("A11", "A12")
           >>> matrix[0, "B"] = ("B01", "B02")
           >>> matrix[1, "B"] = ("B11", "B12")
           >>> print(matrix)
-          StringMatrix([['A01', 'A02', 'B01', 'B02'],
+          GenotypeMatrix([['A01', 'A02', 'B01', 'B02'],
                  ['A11', 'A12', 'B11', 'B12']], dtype=object)
           >>> matrix.getSuperType("A:B")
-          StringMatrix([['A01:B01', 'A02:B02'],
+          GenotypeMatrix([['A01:B01', 'A02:B02'],
                  ['A11:B11', 'A12:B12']], dtype=object)
 
         Args:
            key (str): loci to group
 
         Returns:
-           StringMatrix: a new matrix with the columns concatenated
+           GenotypeMatrix: a new matrix with the columns concatenated
 
         """
         li = self.__getitem__(key)
