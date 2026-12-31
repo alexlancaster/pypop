@@ -217,7 +217,7 @@ class XMLOutputStream(TextOutputStream):
         self.closetag(tagname)
 
 
-class StringMatrix(Sequence):
+class GenotypeMatrix(Sequence):
     """Matrix of strings and other metadata from input file to PyPop.
 
     ``StringMatrix`` is a subclass of
@@ -515,7 +515,7 @@ class StringMatrix(Sequence):
         # FIXME: currently this goes via the constructor, not sure if
         # there is a better way of doing this
 
-        thecopy = StringMatrix(
+        thecopy = GenotypeMatrix(
             copy.deepcopy(self.rowCount),
             copy.deepcopy(self.colList),
             copy.deepcopy(self.extraList),
@@ -572,7 +572,7 @@ class StringMatrix(Sequence):
                     raise KeyError(msg)
 
         # build a new matrix using the parameters from the current
-        newMatrix = StringMatrix(
+        newMatrix = GenotypeMatrix(
             rowCount=self.rowCount,
             colList=newColList,
             extraList=newExtraList,
@@ -739,7 +739,7 @@ class StringMatrix(Sequence):
         li = self.__getitem__(key)
 
         colName = key.replace(":", "-")
-        newMatrix = StringMatrix(
+        newMatrix = GenotypeMatrix(
             rowCount=copy.deepcopy(self.rowCount),
             colList=copy.deepcopy([colName]),
             extraList=copy.deepcopy(self.extraList),

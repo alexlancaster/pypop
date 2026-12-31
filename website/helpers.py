@@ -201,7 +201,7 @@ def _make_deprecations_block():
         }
     """
     try:
-        from PyPop._deprecations import deprecated_modules  # noqa: PLC0415
+        from PyPop._deprecations import deprecated_attributes, deprecated_modules  # noqa: PLC0415
     except ImportError:
         return ""
 
@@ -211,7 +211,8 @@ def _make_deprecations_block():
 
     # Group items by (status, version)
     groups = defaultdict(list)
-    for old, info in sorted(deprecated_modules.items()):
+    # include both modules and attributes
+    for old, info in sorted({**deprecated_modules, **deprecated_attributes}.items()):
         new = info.get("new")
         reason = (info.get("reason") or "").strip()
         changed_ver = info.get("changed")
