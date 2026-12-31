@@ -63,58 +63,213 @@ def _run_emhaplofreq_xml(matrix, locus_keys, num_init_cond=5):
     return ET.fromstring(buf.getvalue())
 
 
-def test_genotype_canonical_ordering_and_properties():
+def test_genotype_preserves_order_and_unphased_equality():
     g1 = Genotype("02:01", "01:01")
     g2 = Genotype("01:01", "02:01")
 
-    assert g1 == g2
-    assert g1 == ("01:01", "02:01")
-    assert hash(g1) == hash(g2) == hash(("01:01", "02:01"))
-    assert g1.allele1 == "01:01"
-    assert g1.allele2 == "02:01"
-    assert tuple(g1) == ("01:01", "02:01")
+    # Input allele order is preserved rather than silently sorted.
+    assert g1.allele1 == "02:01"
+    assert g1.allele2 == "01:01"
+    assert g1.alleles == ("02:01", "01:01")
+    assert g1[0] == "02:01"
+    assert g1[1] == "01:01"
+    assert g1[-1] == "01:01"
+    assert g1[:] == ("02:01", "01:01")
+    assert len(g1) == 2
+    assert "02:01" in g1
+    assert g1.index("01:01") == 1
+    assert g1.count("02:01") == 1
+    assert tuple(g1) == ("02:01", "01:01")
     a1, a2 = g1
-    assert (a1, a2) == ("01:01", "02:01")
+    assert (a1, a2) == ("02:01", "01:01")
+    assert g1.phased is False
+    assert g1.phase_set is None
     assert not g1.is_homozygote()
+
+    # Unphased genotypes compare equal and hash identically regardless of order.
+    assert g1 == g2
+    assert hash(g1) == hash(g2)
+    assert g1 != ("02:01", "01:01")
+
+    # as_unphased() yields canonical sorted order without mutating the original.
+    canonical = g1.as_unphased()
+    assert canonical.alleles == ("01:01", "02:01")
+    assert canonical == g1 == g2
+    assert g1.alleles == ("02:01", "01:01")
+    assert canonical.as_unphased() is canonical
 
     hom = Genotype("01~01", "01~01")
     assert hom.is_homozygote()
     assert repr(hom) == "Genotype('01~01', '01~01')"
+    assert repr(g1) == "Genotype('02:01', '01:01')"
+
+    # Genotype is immutable and has no instance __dict__.
+    assert not hasattr(g1, "__dict__")
+    with pytest.raises(AttributeError, match="immutable"):
+        g1.allele1 = "03:01"
+    with pytest.raises(AttributeError, match="immutable"):
+        del g1._alleles
 
     # Genotype is defined in PyPop.datatypes and also imported in hardyweinberg.
     assert hardyweinberg.Genotype is Genotype
 
 
-def test_genotype_pickle_and_deepcopy():
-    g = Genotype("B~2", "A~1")
-    unpickled = pickle.loads(pickle.dumps(g))
-    copied = copy.deepcopy(g)
+def test_genotype_phased_unknown_and_partially_resolved_phase():
+    # Phased genotypes (e.g. VCF 02:01|01:01 vs 01:01|02:01) preserve order in
+    # equality and hashing.
+    p1 = Genotype("02:01", "01:01", phased=True)
+    p2 = Genotype("01:01", "02:01", phased=True)
+    u1 = Genotype("02:01", "01:01", phased=False)
 
-    assert isinstance(unpickled, Genotype)
-    assert isinstance(copied, Genotype)
-    assert unpickled == g
-    assert copied == g
+    assert p1.phased is True
+    assert p1.phase_set is None
+    assert p1.alleles == ("02:01", "01:01")
+    assert p1 == Genotype("02:01", "01:01", phased=True)
+    assert hash(p1) == hash(Genotype("02:01", "01:01", phased=True))
+    assert p1 != p2
+    assert p1 != u1
+    assert p2 != u1
+    assert repr(p1) == "Genotype('02:01', '01:01', phased=True)"
+
+    # Homozygotes still preserve phase metadata in equality.
+    assert Genotype("01:01", "01:01", phased=True) != Genotype(
+        "01:01", "01:01", phased=False
+    )
+
+    # Partially resolved phase using phase_set (e.g. VCF PS block ID).
+    ps_a = Genotype("02:01", "01:01", phased=True, phase_set=10042)
+    ps_a_same = Genotype("02:01", "01:01", phased=True, phase_set=10042)
+    ps_a_flipped = Genotype("01:01", "02:01", phased=True, phase_set=10042)
+    ps_b = Genotype("02:01", "01:01", phased=True, phase_set=20084)
+
+    assert ps_a.phased is True
+    assert ps_a.phase_set == 10042
+    assert ps_a == ps_a_same
+    assert hash(ps_a) == hash(ps_a_same)
+    assert ps_a != ps_a_flipped
+    assert ps_a != ps_b
+    assert ps_a != p1
+    assert repr(ps_a) == "Genotype('02:01', '01:01', phased=True, phase_set=10042)"
+
+    # Unknown phase (phased=None) preserves allele order without assuming
+    # unphased equivalence.
+    unk1 = Genotype("02:01", "01:01", phased=None)
+    unk2 = Genotype("01:01", "02:01", phased=None)
+    assert unk1.phased is None
+    assert unk1.phase_set is None
+    assert unk1 == Genotype("02:01", "01:01", phased=None)
+    assert hash(unk1) == hash(Genotype("02:01", "01:01", phased=None))
+    assert unk1 != unk2
+    assert unk1 != u1
+    assert unk1 != p1
+    assert repr(unk1) == "Genotype('02:01', '01:01', phased=None)"
+
+    # Explicit conversion to canonical unphased form agrees across all phase states.
+    expected_unphased = Genotype("01:01", "02:01", phased=False)
+    for g in (p1, p2, u1, ps_a, ps_a_flipped, ps_b, unk1, unk2):
+        converted = g.as_unphased()
+        assert converted == expected_unphased
+        assert converted.alleles == ("01:01", "02:01")
+        assert converted.phased is False
+        assert converted.phase_set is None
+
+
+def test_genotype_phase_validation_errors():
+    with pytest.raises(TypeError, match="phased must be a bool or None"):
+        Genotype("01:01", "02:01", phased="yes")
+
+    with pytest.raises(TypeError, match="phased must be a bool or None"):
+        Genotype("01:01", "02:01", phased=1)
+
+    with pytest.raises(ValueError, match="phase_set can only be specified"):
+        Genotype("01:01", "02:01", phased=False, phase_set=100)
+
+    with pytest.raises(ValueError, match="phase_set can only be specified"):
+        Genotype("01:01", "02:01", phased=None, phase_set="block1")
+
+    with pytest.raises(TypeError):
+        Genotype("01:01", "02:01", phased=True, phase_set=["unhashable"])
+
+
+@pytest.mark.parametrize(
+    "genotype",
+    [
+        Genotype("B~2", "A~1"),
+        Genotype("B~2", "A~1", phased=True),
+        Genotype("B~2", "A~1", phased=True, phase_set="block-1"),
+        Genotype("B~2", "A~1", phased=None),
+    ],
+)
+def test_genotype_pickle_and_deepcopy(genotype):
+    unpickled = pickle.loads(pickle.dumps(genotype))
+    copied = copy.deepcopy(genotype)
+
+    for restored in (unpickled, copied):
+        assert isinstance(restored, Genotype)
+        assert restored == genotype
+        assert restored.alleles == genotype.alleles
+        assert restored.phased is genotype.phased
+        assert restored.phase_set == genotype.phase_set
 
 
 def test_genotypes_and_stringmatrix_use_genotype():
-    matrix = StringMatrix(3, ["A"])
+    matrix = StringMatrix(3, ["A", "B"], extraList=["ID"])
+    matrix[0, "ID"] = "S1"
+    matrix[1, "ID"] = "S2"
+    matrix[2, "ID"] = "S3"
     matrix[0, "A"] = Genotype("02~01", "01~01")
     matrix[1, "A"] = ("03~01", "01~01")
     matrix[2, "A"] = ("02~01", "02~01")
+    matrix[0, "B"] = ("08~01", "07~01")
+    matrix[1, "B"] = ("07~01", "07~01")
+    matrix[2, "B"] = ("08~01", "09~01")
 
+    # Assigning a Genotype preserves its original allele order in StringMatrix.
     assert matrix["A"] == [
-        ["01~01", "02~01"],
+        ["02~01", "01~01"],
         ["03~01", "01~01"],
         ["02~01", "02~01"],
     ]
 
+    # getGenotypes returns order-preserving Genotype objects for single & multi-locus keys.
+    locus_a = matrix.getGenotypes("A")
+    assert [g.alleles for g in locus_a] == [
+        ("02~01", "01~01"),
+        ("03~01", "01~01"),
+        ("02~01", "02~01"),
+    ]
+    multi = matrix.getGenotypes("A:B")
+    assert len(multi) == 3
+    assert multi[0][0].alleles == ("02~01", "01~01")
+    assert multi[0][1].alleles == ("08~01", "07~01")
+
+    with pytest.raises(KeyError):
+        matrix.getGenotypes("MISSING")
+    with pytest.raises(KeyError):
+        matrix.getGenotypes("ID")
+
+    # Adapted StringMatrix methods handle delimiter-containing alleles, preserve
+    # column order, and work cleanly even when extraList metadata columns exist.
+    assert matrix.getUniqueAlleles("A") == ["01~01", "02~01", "03~01"]
+    int_matrix = matrix.convertToInts()
+    assert [g.alleles for g in int_matrix.getGenotypes("A")] == [
+        (2, 1),
+        (3, 1),
+        (2, 2),
+    ]
+    assert int_matrix.flattenCols() == [2, 3, 2, 1, 1, 2, 2, 1, 2, 1, 1, 3]
+    # Subject 0: het at A & B (2 pairs); Subject 1: het at A only (1 pair);
+    # Subject 2: het at B only (1 pair).
+    assert matrix.countPairs() == [2, 1, 1]
+    assert int_matrix.countPairs() == [2, 1, 1]
+
     genotypes = Genotypes(matrix=matrix)
     locus_data = genotypes.getLocusDataAt("A")
     assert all(isinstance(g, Genotype) for g in locus_data)
-    assert locus_data == [
-        Genotype("01~01", "02~01"),
-        Genotype("01~01", "03~01"),
-        Genotype("02~01", "02~01"),
+    assert [g.alleles for g in locus_data] == [
+        ("02~01", "01~01"),
+        ("03~01", "01~01"),
+        ("02~01", "02~01"),
     ]
     assert genotypes.getLocusData()["A"] == locus_data
 
@@ -236,6 +391,63 @@ def test_hardyweinberg_unsorted_and_lumped_genotypes():
     assert hw_direct.observedGenotypeCounts[Genotype("02~01", "02~01")] == 2
 
 
+def test_hardyweinberg_normalizes_phased_unknown_and_reversed_alleles():
+    # Hardy-Weinberg equilibrium treats 0104/0203 and 0203/0104 as the same
+    # unphased genotype regardless of input allele order or phase metadata.
+    baseline_data = [
+        Genotype("0104", "0104"),
+        Genotype("0104", "0203"),
+        Genotype("0104", "0203"),
+        Genotype("0104", "0203"),
+        Genotype("0104", "0203"),
+        Genotype("0203", "0203"),
+    ]
+    mixed_phase_and_order_data = [
+        Genotype("0104", "0104", phased=True, phase_set=10),
+        Genotype("0203", "0104", phased=True, phase_set=10),
+        Genotype("0104", "0203", phased=True, phase_set=20),
+        Genotype("0203", "0104", phased=False),
+        Genotype("0203", "0104", phased=None),
+        Genotype("0203", "0203", phased=None),
+    ]
+
+    hw_base = HardyWeinberg(
+        locusData=baseline_data,
+        alleleCount=_build_allele_count(baseline_data),
+        lumpBelow=1,
+        flagChenTest=1,
+    )
+    hw_mixed = HardyWeinberg(
+        locusData=mixed_phase_and_order_data,
+        alleleCount=_build_allele_count(mixed_phase_and_order_data),
+        lumpBelow=1,
+        flagChenTest=1,
+    )
+
+    assert hw_mixed.observedGenotypeCounts == hw_base.observedGenotypeCounts
+    assert hw_mixed.observedGenotypeCounts[Genotype("0104", "0203")] == 4
+    assert hw_mixed.observedGenotypeCounts[Genotype("0203", "0104")] == 4
+    assert hw_mixed.HWChisq == pytest.approx(hw_base.HWChisq)
+    assert hw_mixed.HWChisqPval == pytest.approx(hw_base.HWChisqPval)
+    assert hw_mixed.chenPvalByGenotype[Genotype("0104", "0203")] == pytest.approx(
+        hw_base.chenPvalByGenotype[Genotype("0104", "0203")]
+    )
+
+    # XML genotype table and Guo-Thompson flattened matrix agree identically.
+    buf_base, buf_mixed = StringIO(), StringIO()
+    hw_base.serializeTo(XMLOutputStream(buf_base))
+    hw_mixed.serializeTo(XMLOutputStream(buf_mixed))
+    assert buf_mixed.getvalue() == buf_base.getvalue()
+
+    hw_gt = HardyWeinbergGuoThompson(
+        locusData=mixed_phase_and_order_data,
+        alleleCount=_build_allele_count(mixed_phase_and_order_data),
+        testing=True,
+    )
+    hw_gt.generateFlattenedMatrix()
+    assert hw_gt.flattenedMatrix == [1, 4, 1]
+
+
 def test_guothompson_flattened_matrix_with_tilde_alleles():
     locus_data = [
         ("01~01", "01~01"),
@@ -283,8 +495,14 @@ def test_chen_statistic_accepts_genotype_and_tuple_with_tilde():
         Genotype("02~01", "02~01"): 3,
     }
     stat_geno = _chen_statistic(Genotype("01~01", "02~01"), allele_freqs, counts, 20)
+    stat_rev_geno = _chen_statistic(
+        Genotype("02~01", "01~01", phased=True), allele_freqs, counts, 20
+    )
     stat_tuple = _chen_statistic(("01~01", "02~01"), allele_freqs, counts, 20)
+    stat_rev_tuple = _chen_statistic(("02~01", "01~01"), allele_freqs, counts, 20)
+    assert stat_geno == pytest.approx(stat_rev_geno)
     assert stat_geno == pytest.approx(stat_tuple)
+    assert stat_geno == pytest.approx(stat_rev_tuple)
 
 
 def test_select_emhaplofreq_separator():

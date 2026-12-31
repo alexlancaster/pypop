@@ -51,6 +51,7 @@ import numpy as np
 from numpy import asarray, take, zeros
 
 from PyPop import logger
+from PyPop.datatypes import Genotype
 
 GENOTYPE_SEPARATOR = "~"
 """
@@ -419,12 +420,13 @@ class StringMatrix(Sequence):
 
         Args:
            index (tuple): index into matrix
-           value (tuple|str): can set using a tuple of strings, or a
+           value (tuple|Genotype|str): can set using a tuple or
+            :class:`~PyPop.datatypes.Genotype` of two alleles, or a
             single string (for metadata)
 
         Raises:
            IndexError: if ``index`` is not a tuple
-           ValueError: if ``value`` is not a tuple or string
+           ValueError: if ``value`` is not a tuple, :class:`~PyPop.datatypes.Genotype`, or string
            KeyError: if the ``index`` can't be found
 
         """
@@ -433,13 +435,13 @@ class StringMatrix(Sequence):
         else:
             msg = "index is not a tuple"
             raise IndexError(msg)
-        if isinstance(value, tuple):
+        if isinstance(value, (tuple, Genotype)):
             value1, value2 = value
         elif isinstance(value, str):
             # don't need to do anything
             pass
         else:
-            msg = "value being assigned is not a tuple"
+            msg = "value being assigned is not a tuple or Genotype"
             raise ValueError(msg)  # noqa: TRY004
 
         if colName in self.colList:
@@ -585,6 +587,66 @@ class StringMatrix(Sequence):
         newMatrix.array = self.array[:, newExtraPos]
         return newMatrix
 
+    @staticmethod
+    def _unwrap_cell(value):
+        """Unwrap 0-d NumPy scalars stored in the underlying object array."""
+        if isinstance(value, np.ndarray) and value.ndim == 0:
+            return value.item()
+        return value
+
+    def getGenotypes(self, key):
+        """Get genotypes for one or more loci as :class:`~PyPop.datatypes.Genotype` objects.
+
+        Preserves the stored allele order from the matrix without sorting.
+
+        Args:
+           key (str): a single locus name (e.g. ``"A"``) or colon-separated
+            locus names (e.g. ``"A:B"``).
+
+        Returns:
+           list: for a single locus, a list of :class:`~PyPop.datatypes.Genotype`
+           instances (one per row); for multiple loci, a list of tuples of
+           :class:`~PyPop.datatypes.Genotype` instances (one tuple per row).
+
+        Raises:
+           KeyError: if ``key`` is not a string or references an unknown locus.
+
+        """
+        if not isinstance(key, str):
+            msg = "key must be a locus string"
+            raise KeyError(msg)
+
+        colNames = key.split(":")
+        col_pairs = []
+        for col in colNames:
+            if col not in self.colList:
+                msg = f"can't find {col} locus column"
+                raise KeyError(msg)
+            relativeLoc = self.colList.index(col)
+            col1 = relativeLoc * 2 + self.extraCount
+            col_pairs.append((col1, col1 + 1))
+
+        if len(col_pairs) == 1:
+            col1, col2 = col_pairs[0]
+            return [
+                Genotype(
+                    self._unwrap_cell(self.array[row, col1]),
+                    self._unwrap_cell(self.array[row, col2]),
+                )
+                for row in range(self.rowCount)
+            ]
+
+        return [
+            tuple(
+                Genotype(
+                    self._unwrap_cell(self.array[row, col1]),
+                    self._unwrap_cell(self.array[row, col2]),
+                )
+                for col1, col2 in col_pairs
+            )
+            for row in range(self.rowCount)
+        ]
+
     def getUniqueAlleles(self, key):
         """Get naturally sorted list of unique alleles.
 
@@ -592,16 +654,26 @@ class StringMatrix(Sequence):
            key (str): loci to get
 
         Returns:
-           list: list of unique integers sorted by allele name using
-           natural sort
+           list: list of unique allele strings sorted using natural sort
 
         """
         uniqueAlleles = []
-        for genotype in self.__getitem__(key):
-            for allele in genotype:
-                str_allele = str(allele)
-                if str_allele not in uniqueAlleles:
-                    uniqueAlleles.append(str_allele)
+        seen = set()
+        for col in key.split(":"):
+            if col in self.colList:
+                for genotype in self.getGenotypes(col):
+                    for allele in genotype:
+                        str_allele = str(allele)
+                        if str_allele not in seen:
+                            seen.add(str_allele)
+                            uniqueAlleles.append(str_allele)
+            else:
+                for row in self.__getitem__(col):
+                    for val in row:
+                        str_val = str(val)
+                        if str_val not in seen:
+                            seen.add(str_val)
+                            uniqueAlleles.append(str_val)
         uniqueAlleles.sort(key=natural_sort_key)  # natural sort
         return uniqueAlleles
 
@@ -623,12 +695,16 @@ class StringMatrix(Sequence):
         newMatrix = self.copy()
         for colName in self.colList:
             uniqueAlleles = self.getUniqueAlleles(colName)
-            for row, genotype in enumerate(self.__getitem__(colName)):
-                factor_genotype = []
-                for allele in genotype:
-                    pos = uniqueAlleles.index(str(allele)) + 1
-                    factor_genotype.append(pos)
-                newMatrix[row, colName] = tuple(factor_genotype)
+            allele_to_int = {
+                allele: idx for idx, allele in enumerate(uniqueAlleles, start=1)
+            }
+            for row, genotype in enumerate(self.getGenotypes(colName)):
+                newMatrix[row, colName] = Genotype(
+                    allele_to_int[str(genotype.allele1)],
+                    allele_to_int[str(genotype.allele2)],
+                    phased=genotype.phased,
+                    phase_set=genotype.phase_set,
+                )
 
         return newMatrix
 
@@ -643,25 +719,14 @@ class StringMatrix(Sequence):
           list: each element is the number of pairs in row order
 
         """
-        # FIXME: should these methods eventually be moved to the
-        # :class:`PyPop.ParseFile.Genotype` class?
-
-        # count number of unique alleles at each loci
-        n_alleles = {}
+        het_counts = [0] * self.rowCount
         for colName in self.colList:
-            n_alleles[colName] = len(self.getUniqueAlleles(colName))
+            for row, genotype in enumerate(self.getGenotypes(colName)):
+                if not genotype.is_homozygote():
+                    het_counts[row] += 1
 
-        # count pairs of haplotypes for subjects without any missing alleles
-        # FIXME: maybe convert to it's own method as per getUniqueAlleles
-        h1 = self.array[:, 0::2]  # get "_1" allele (odd cols)
-        h2 = self.array[:, 1::2]  # get "_2" allele (even cols)
-        n_het = np.sum(np.not_equal(h1, h2), 1)  # equivalent of: apply(h1!=h2,1,sum)
-        n_het = np.where(
-            n_het == 0, 1, n_het
-        )  # equivalent of: ifelse(n.het==0,1,n.het)
-        n_pairs = 2 ** (n_het - 1)  # equivalent of: n.pairs = 2^(n.het-1)
-
-        return n_pairs.tolist()
+        # equivalent of R: n.pairs = 2^(ifelse(n.het == 0, 1, n.het) - 1)
+        return [1 << max(n_het - 1, 0) for n_het in het_counts]
 
     def flattenCols(self):
         """Flatten columns into a single list.
@@ -677,14 +742,9 @@ class StringMatrix(Sequence):
         flattened_matrix = []
 
         for col in self.colList:  # FIXME: currently assume we want whole matrix
-            # FIXME: possibly refactor extracting column logic with __getitem__
-            relativeLoc = self.colList.index(col)
-            col1 = relativeLoc * 2 + self.extraCount
-            col2 = col1 + 1
-            first_col = [int(x) for x in self.array[:, col1]]
-            flattened_matrix.extend(first_col)
-            second_col = [int(x) for x in self.array[:, col2]]
-            flattened_matrix.extend(second_col)
+            genotypes = self.getGenotypes(col)
+            flattened_matrix.extend(int(g.allele1) for g in genotypes)
+            flattened_matrix.extend(int(g.allele2) for g in genotypes)
 
         return flattened_matrix
 

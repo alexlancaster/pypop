@@ -121,29 +121,34 @@ class HardyWeinberg:
         if self.flagChenTest:
             self.chenPvalByGenotype = {}
 
-        for allele in self.locusData:
-            """Run through each tuple in the given genotype data and
+        for entry in self.locusData:
+            """Run through each genotype in the given locus data and
       create dictionaries of observed alleles and genotypes."""
+            # Hardy-Weinberg equilibrium is defined on unphased genotypes, so
+            # normalize each entry (phased, unphased, unknown-phase, or raw
+            # 2-tuple) to a canonical unphased Genotype so permutations such as
+            # ("0104", "0203") and ("0203", "0104") map to the same key.
             genotype = (
-                allele
-                if isinstance(allele, Genotype)
-                else Genotype(allele[0], allele[1])
+                entry.as_unphased()
+                if isinstance(entry, Genotype)
+                else Genotype(entry[0], entry[1], phased=False).as_unphased()
             )
+            allele1, allele2 = genotype
 
-            if allele[0] not in self.observedAlleles:
-                self.observedAlleles.append(allele[0])
-            if allele[1] not in self.observedAlleles:
-                self.observedAlleles.append(allele[1])
+            if allele1 not in self.observedAlleles:
+                self.observedAlleles.append(allele1)
+            if allele2 not in self.observedAlleles:
+                self.observedAlleles.append(allele2)
 
             if not genotype.is_homozygote():
-                if allele[0] in self.hetsObservedByAllele:
-                    self.hetsObservedByAllele[allele[0]] += 1
+                if allele1 in self.hetsObservedByAllele:
+                    self.hetsObservedByAllele[allele1] += 1
                 else:
-                    self.hetsObservedByAllele[allele[0]] = 1
-                if allele[1] in self.hetsObservedByAllele:
-                    self.hetsObservedByAllele[allele[1]] += 1
+                    self.hetsObservedByAllele[allele1] = 1
+                if allele2 in self.hetsObservedByAllele:
+                    self.hetsObservedByAllele[allele2] += 1
                 else:
-                    self.hetsObservedByAllele[allele[1]] = 1
+                    self.hetsObservedByAllele[allele2] = 1
 
             self.observedGenotypes.append(genotype)
 
@@ -175,11 +180,15 @@ class HardyWeinberg:
         for i in range(len(self.observedAlleles)):
             """Generate a list of all possible genotypes
 
-      - sorting the individual genotypes alphabetically"""
+      - normalized as canonical unphased genotypes"""
 
             for j in range(i, len(self.observedAlleles)):
                 self.possibleGenotypes.append(
-                    Genotype(self.observedAlleles[i], self.observedAlleles[j])
+                    Genotype(
+                        self.observedAlleles[i],
+                        self.observedAlleles[j],
+                        phased=False,
+                    ).as_unphased()
                 )
 
         for genotype in self.possibleGenotypes:
@@ -682,7 +691,11 @@ class HardyWeinberg:
                 # increment id
                 genotypeId += 1
 
-                key = Genotype(vert, horiz)
+                # All HW tables are keyed by unphased Genotype instances, for
+                # which Genotype(a, b, phased=False) == Genotype(b, a, phased=False),
+                # so a single lookup matches both allele orders (e.g., 0104/0203
+                # and 0203/0104).
+                key = Genotype(vert, horiz, phased=False)
 
                 # get observed value
                 obs = self.observedGenotypeCounts.get(key, 0)
@@ -824,7 +837,11 @@ class HardyWeinbergGuoThompson(HardyWeinberg):
                 if vert > horiz:
                     continue
 
-                key = Genotype(vert, horiz)
+                # All HW tables are keyed by unphased Genotype instances, for
+                # which Genotype(a, b, phased=False) == Genotype(b, a, phased=False),
+                # so a single lookup matches both allele orders (e.g., 0104/0203
+                # and 0203/0104).
+                key = Genotype(vert, horiz, phased=False)
                 count = self.observedGenotypeCounts.get(key, 0)
 
                 self.flattenedMatrix.append(count)
@@ -1172,16 +1189,25 @@ def pval(chisq, dof):
 def _chen_statistic(genotype, alleleFreqs, genotypes, total_gametes):
     total_indivs = total_gametes / 2
 
-    allele1, allele2 = genotype
+    key = (
+        genotype.as_unphased()
+        if isinstance(genotype, Genotype)
+        else Genotype(genotype[0], genotype[1], phased=False).as_unphased()
+    )
+    allele1, allele2 = key
     p_i = alleleFreqs[allele1]
     p_j = alleleFreqs[allele2]
 
     # get current genotype frequency
-    p_ij = genotypes[genotype] / float(total_indivs)
+    p_ij = genotypes[key] / float(total_indivs)
 
     # get homozygous genotype frequencies, set to 0.0 if they aren't seen
-    p_ii = genotypes.get(Genotype(allele1, allele1), 0) / float(total_indivs)
-    p_jj = genotypes.get(Genotype(allele2, allele2), 0) / float(total_indivs)
+    p_ii = genotypes.get(Genotype(allele1, allele1, phased=False), 0) / float(
+        total_indivs
+    )
+    p_jj = genotypes.get(Genotype(allele2, allele2, phased=False), 0) / float(
+        total_indivs
+    )
 
     if allele1 != allele2:
         # heterozygote case

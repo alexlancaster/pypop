@@ -35,75 +35,216 @@
 
 import re
 import string
+from collections.abc import Sequence
 
 from PyPop import logger
 
 
-class Genotype(tuple):
-    """Immutable, canonical representation of an unphased diploid genotype.
+class Genotype(Sequence):
+    """Immutable representation of a diploid genotype with optional phase metadata.
 
-    Stores a pair of allele identifiers in sorted order ``(allele1, allele2)``
-    so that ``Genotype(a, b) == Genotype(b, a)`` without relying on a string
-    delimiter. Because ``Genotype`` subclasses :class:`tuple`, instances are
-    hashable, support unpacking, and accept arbitrary allele names including
-    characters such as ``~`` or ``:``.
+    Stores a pair of allele identifiers ``(allele1, allele2)`` in their original
+    input order without relying on a string delimiter, and records phasing state
+    explicitly so callers can represent:
+
+    * **unphased** genotypes (``phased=False``, the default, e.g. VCF ``/``),
+    * **phased** genotypes (``phased=True``, e.g. VCF ``|``),
+    * **partially resolved phase** via a phase-set identifier
+      (``phased=True, phase_set=...``, analogous to the VCF ``PS`` tag), and
+    * **unknown phase** (``phased=None``).
+
+    Allele order is always preserved when accessing ``allele1``, ``allele2``,
+    ``alleles``, indexing, or unpacking.  Equality and hashing are
+    order-independent only for unphased genotypes (``phased is False``);
+    phased genotypes (``phased is True``) and genotypes with unknown phase
+    (``phased is None``) preserve allele order in equality and hashing, and
+    phased genotypes also compare ``phase_set``.  Analyses that ignore phase
+    (such as Hardy-Weinberg equilibrium) can explicitly convert any instance to
+    a canonical unphased genotype via :meth:`as_unphased`.
 
     Args:
       allele1 (str): first allele identifier
       allele2 (str): second allele identifier
+      phased (bool, optional): phasing state: ``False`` for unphased (default),
+        ``True`` for phased, or ``None`` when phase is unknown.
+      phase_set (object, optional): optional hashable phase-set identifier
+        (such as a VCF ``PS`` block ID) for partially resolved phase. Only
+        valid when ``phased is True`` (default: ``None``).
+
+    Raises:
+      TypeError: if ``phased`` is not a ``bool`` or ``None``, or if
+        ``phase_set`` is not hashable.
+      ValueError: if ``phase_set`` is provided when ``phased`` is not ``True``.
 
     Examples:
       >>> g = Genotype("02~01", "01~01")
       >>> g
-      Genotype('01~01', '02~01')
+      Genotype('02~01', '01~01')
+      >>> g.alleles
+      ('02~01', '01~01')
       >>> g == Genotype("01~01", "02~01")
       True
-      >>> a1, a2 = g
-      >>> (a1, a2)
-      ('01~01', '02~01')
+      >>> p1 = Genotype("02:01", "01:01", phased=True)
+      >>> p2 = Genotype("01:01", "02:01", phased=True)
+      >>> p1 == p2
+      False
+      >>> p1.as_unphased() == p2.as_unphased()
+      True
+      >>> p1.as_unphased()
+      Genotype('01:01', '02:01')
       >>> g.is_homozygote()
       False
       >>> Genotype("01~01", "01~01").is_homozygote()
       True
     """
 
-    __slots__ = ()
+    __slots__ = ("_alleles", "_phase_set", "_phased")
 
-    def __new__(cls, allele1, allele2):
-        """Create a canonically ordered genotype tuple.
+    def __init__(self, allele1, allele2, phased=False, phase_set=None):
+        if phased is not None and not isinstance(phased, bool):
+            msg = "phased must be a bool or None"
+            raise TypeError(msg)
+        if phase_set is not None:
+            if phased is not True:
+                msg = "phase_set can only be specified when phased is True"
+                raise ValueError(msg)
+            hash(phase_set)
+
+        object.__setattr__(self, "_alleles", (allele1, allele2))
+        object.__setattr__(self, "_phased", phased)
+        object.__setattr__(self, "_phase_set", phase_set)
+
+    def __setattr__(self, name, _value):
+        """Prevent attribute mutation on immutable genotype instances.
 
         Args:
-          allele1 (str): first allele identifier
-          allele2 (str): second allele identifier
+          name (str): attribute name
+          _value (object): attempted attribute value
 
-        Returns:
-          Genotype: canonical ``(min(allele1, allele2), max(allele1, allele2))``
+        Raises:
+          AttributeError: always raised because ``Genotype`` is immutable.
         """
-        if allele2 < allele1:
-            allele1, allele2 = allele2, allele1
-        return super().__new__(cls, (allele1, allele2))
+        msg = f"cannot assign to attribute {name!r} of immutable {type(self).__name__}"
+        raise AttributeError(msg)
+
+    def __delattr__(self, name):
+        """Prevent attribute deletion on immutable genotype instances.
+
+        Args:
+          name (str): attribute name
+
+        Raises:
+          AttributeError: always raised because ``Genotype`` is immutable.
+        """
+        msg = f"cannot delete attribute {name!r} of immutable {type(self).__name__}"
+        raise AttributeError(msg)
 
     @property
     def allele1(self):
-        """First (lexicographically smaller) allele."""
-        return self[0]
+        """First allele in stored input order."""
+        return self._alleles[0]
 
     @property
     def allele2(self):
-        """Second (lexicographically larger) allele."""
-        return self[1]
+        """Second allele in stored input order."""
+        return self._alleles[1]
+
+    @property
+    def alleles(self):
+        """Two-tuple ``(allele1, allele2)`` in stored input order."""
+        return self._alleles
+
+    @property
+    def phased(self):
+        """Phasing state: ``True`` (phased), ``False`` (unphased), or ``None`` (unknown)."""
+        return self._phased
+
+    @property
+    def phase_set(self):
+        """Optional phase-set identifier for partially resolved phase, or ``None``."""
+        return self._phase_set
 
     def is_homozygote(self):
         """Return ``True`` if both alleles are identical."""
-        return self[0] == self[1]
+        return self._alleles[0] == self._alleles[1]
 
-    def __getnewargs__(self):
-        """Return arguments for reconstructing this instance during unpickling."""
-        return (self[0], self[1])
+    def as_unphased(self):
+        """Return a canonically ordered unphased genotype.
+
+        Discards any phase or phase-set metadata (setting ``phased=False`` and
+        ``phase_set=None``) and orders alleles so ``allele1 <= allele2``.
+        Intended for analyses such as Hardy-Weinberg equilibrium where phase is
+        ignored and a deterministic allele order is required.
+
+        Returns:
+          Genotype: canonical unphased ``Genotype(min, max, phased=False)``
+        """
+        a1, a2 = self._alleles
+        if a2 < a1:
+            a1, a2 = a2, a1
+        elif self._phased is False and self._phase_set is None:
+            return self
+        return type(self)(a1, a2, phased=False)
+
+    def _identity_key(self):
+        """Return hashable equivalence key respecting phasing state."""
+        if self._phased is False:
+            a1, a2 = self._alleles
+            alleles = (a2, a1) if a2 < a1 else (a1, a2)
+            return (alleles, False, None)
+        return (self._alleles, self._phased, self._phase_set)
+
+    def __len__(self):
+        """Return number of alleles in this diploid genotype (always ``2``)."""
+        return 2
+
+    def __getitem__(self, index):
+        """Return allele(s) by position or slice in stored input order.
+
+        Args:
+          index (int|slice): integer position or slice
+
+        Returns:
+          object: allele at ``index``, or tuple of alleles for a slice
+        """
+        return self._alleles[index]
+
+    def __iter__(self):
+        """Iterate over alleles in stored input order."""
+        return iter(self._alleles)
+
+    def __eq__(self, other):
+        """Compare genotypes taking phasing state and phase set into account.
+
+        Args:
+          other (object): object to compare against
+
+        Returns:
+          bool: ``True`` if ``other`` is an equivalent :class:`Genotype`
+        """
+        if not isinstance(other, Genotype):
+            return NotImplemented
+        return self._identity_key() == other._identity_key()
+
+    def __hash__(self):
+        """Return hash consistent with phase-aware equality."""
+        return hash(self._identity_key())
+
+    def __reduce__(self):
+        """Return state for pickling and ``copy.deepcopy``."""
+        return (
+            type(self),
+            (self._alleles[0], self._alleles[1], self._phased, self._phase_set),
+        )
 
     def __repr__(self):
         """Return unambiguous string representation."""
-        return f"{type(self).__name__}({self[0]!r}, {self[1]!r})"
+        args = [repr(self._alleles[0]), repr(self._alleles[1])]
+        if self._phased is not False:
+            args.append(f"phased={self._phased!r}")
+        if self._phase_set is not None:
+            args.append(f"phase_set={self._phase_set!r}")
+        return f"{type(self).__name__}({', '.join(args)})"
 
 
 class Genotypes:
@@ -193,11 +334,14 @@ class Genotypes:
             # re-initialise the row count on each iteration of the locus
             rowCount = 0
 
-            subMatrix = self.matrix[locus]
+            subMatrix = self.matrix.getGenotypes(locus)
 
-            for line in range(len(subMatrix)):
-                logger.debug("%d %s", rowCount, subMatrix[line])
-                allele1, allele2 = [str(i) for i in subMatrix[line]]
+            for raw_genotype in subMatrix:
+                logger.debug("%d %s", rowCount, raw_genotype)
+                allele1, allele2 = (
+                    str(raw_genotype.allele1),
+                    str(raw_genotype.allele2),
+                )
                 logger.debug("... %s %s", allele1, allele2)
 
                 # increment row count
@@ -227,8 +371,15 @@ class Genotypes:
                     untypedIndividuals += 1
                     continue
 
-                # save alleles as a canonically sorted Genotype
-                self.locusTable[locus].append(Genotype(allele1, allele2))
+                # preserve input allele order and phase metadata in Genotype
+                self.locusTable[locus].append(
+                    Genotype(
+                        allele1,
+                        allele2,
+                        phased=raw_genotype.phased,
+                        phase_set=raw_genotype.phase_set,
+                    )
+                )
 
                 logger.debug("%s %s, %d", allele1, allele2, self.total)
 
@@ -363,17 +514,16 @@ class Genotypes:
 
         Note:
             The returned list has filtered out all individuals that
-            are untyped at either chromosome. Data is sorted so that
-            ``allele1`` < ``allele2``, alphabetically
+            are untyped at either chromosome. Alleles are preserved in
+            their stored input order.
 
         Args:
             locus (str): locus to use
             lumpValue (int): the specified amount of lumping (Default: ``0``).
 
         Returns:
-            list: a list of :class:`Genotype` 2-tuples which
-            contain each of the alleles for that individual in
-            canonical sorted order.
+            list: a list of :class:`Genotype` instances containing the
+            alleles for each typed individual in input order.
         """
         # need to recalculate values
         if lumpValue != 0:
@@ -394,11 +544,18 @@ class Genotypes:
 
             copyTable = (self.locusTable[locus])[:]
             newTable = []
-            for li in copyTable:
-                allele1, allele2 = li
+            for genotype in copyTable:
+                allele1, allele2 = genotype
                 newAllele1 = "lump" if allele1 in listLumped else allele1
                 newAllele2 = "lump" if allele2 in listLumped else allele2
-                newTable.append(Genotype(newAllele1, newAllele2))
+                newTable.append(
+                    Genotype(
+                        newAllele1,
+                        newAllele2,
+                        phased=genotype.phased,
+                        phase_set=genotype.phase_set,
+                    )
+                )
 
             return newTable
         # returns a clone of the list, so that this instance variable
@@ -409,7 +566,7 @@ class Genotypes:
         """Get the genotyped data for all loci.
 
         Returns:
-           dict: keyed by locus name of lists of :class:`Genotype` 2-tuples
+           dict: keyed by locus name of lists of :class:`Genotype` instances
            as defined by :meth:`getLocusDataAt()`
 
         """

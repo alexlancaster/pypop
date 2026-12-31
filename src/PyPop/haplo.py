@@ -57,8 +57,8 @@ from PyPop.utils import (
     GENOTYPE_SEPARATOR,
     GENOTYPE_TERMINATOR,
     XMLOutputStream,
+    appendTo2dList,
     critical_exit,
-    natural_sort_key,
 )
 
 _EMHAPLOFREQ_FALLBACK_SEPARATORS = (
@@ -377,10 +377,13 @@ class Emhaplofreq(Haplo):
                 # serialize structured Genotype pairs into separator-delimited
                 # strings only at the C extension boundary
                 c_sep = _select_emhaplofreq_separator(genotypes)
-                subMatrix = [
-                    [f"{allele}{c_sep}" for genotype in row for allele in genotype]
-                    for row in genotypes
-                ]
+                subMatrix = appendTo2dList(
+                    [
+                        [allele for genotype in row for allele in genotype]
+                        for row in genotypes
+                    ],
+                    appendStr=c_sep,
+                )
 
                 with TemporaryDirectory() as tmp:
                     # generates temporary directory and filename, and cleans-up after block ends
@@ -847,46 +850,19 @@ class Haplostats(Haplo):
         if len(weight) != n_subject:
             critical_exit("Length of weight != number of subjects (nrow of geno)")
 
-        # represent per-locus genotypes internally with Genotype objects while
-        # retaining raw column order when integer-encoding for _Haplostats
-        locus_genotypes = {}
+        temp_geno = geno.convertToInts()  # simulates setupGeno
+        geno_vec = temp_geno.flattenCols()  # gets the columns as integers
+
         n_alleles = []
         allele_labels = []
-        geno_vec = []
 
         for locus in geno.colList:
-            raw_pairs = [(str(a1), str(a2)) for a1, a2 in geno[locus]]
-            genotypes = [Genotype(a1, a2) for a1, a2 in raw_pairs]
-            locus_genotypes[locus] = genotypes
-
-            unique_alleles = sorted(
-                dict.fromkeys(allele for g in genotypes for allele in g),
-                key=natural_sort_key,
-            )
+            unique_alleles = geno.getUniqueAlleles(locus)
             allele_labels.append(unique_alleles)
             n_alleles.append(len(unique_alleles))
 
-            allele_to_int = {
-                allele: idx for idx, allele in enumerate(unique_alleles, start=1)
-            }
-            # flatten column-major (all allele_1 values, then all allele_2 values)
-            # preserving original column order for deterministic RNG parity
-            geno_vec.extend(allele_to_int[a1] for a1, _ in raw_pairs)
-            geno_vec.extend(allele_to_int[a2] for _, a2 in raw_pairs)
-
         # Compute the max number of pairs of haplotypes over all subjects
-        max_pairs = [
-            1
-            << max(
-                sum(
-                    not locus_genotypes[locus][subject_idx].is_homozygote()
-                    for locus in geno.colList
-                )
-                - 1,
-                0,
-            )
-            for subject_idx in range(n_subject)
-        ]
+        max_pairs = temp_geno.countPairs()
         max_haps = 2 * sum(max_pairs)
 
         # FIXME: do we need this?
