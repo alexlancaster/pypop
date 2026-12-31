@@ -104,7 +104,7 @@ skip = ["*-win32", "*_i686",  # skip 32-bit builds
 test-skip = ["*-win_arm64", "cp38-macosx_arm64"]
 test-extras = ["test"]
 test-command = ["sphinx-build -b doctest {package}/website/doctest _doctests",
-	        "pytest -v --pyargs PyPop {package}/tests"]
+	        "pytest -W warnings -v --pyargs PyPop {package}/tests"]
 # FIXME: can add "test-command" that would allow unit test output to be saved
 # "pytest -v {package}/tests && echo {package} && ls && tar zcvf unit_tests_output.tar.gz run_test_* && cp unit_tests_output.tar.gz {package}/wheelhouse/"
 

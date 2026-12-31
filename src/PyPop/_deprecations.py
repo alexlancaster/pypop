@@ -59,7 +59,9 @@ removals.
 
 import importlib
 import importlib.abc
+import importlib.machinery
 import sys
+import types
 import warnings
 
 deprecated_modules = {
@@ -148,6 +150,14 @@ deprecated_modules = {
     },
 }
 
+deprecated_attributes = {
+    "PyPop.utils.StringMatrix": {
+        "new": "PyPop.utils.GenotypeMatrix",
+        "reason": "More consistent with purpose.",
+        "changed": "1.5.0",
+    },
+}
+
 
 class PyPopModuleRenameDeprecationWarning(DeprecationWarning):
     """Deprecation warning for PyPop module renames.
@@ -156,7 +166,11 @@ class PyPopModuleRenameDeprecationWarning(DeprecationWarning):
     """
 
 
-class DeprecatedModuleFinder(importlib.abc.MetaPathFinder):
+class PyPopAttributeDeprecationWarning(DeprecationWarning):
+    """Deprecation warning for PyPop attribute renames."""
+
+
+class OldDeprecatedModuleFinder(importlib.abc.MetaPathFinder):
     """Meta path finder to intercept imports of deprecated modules.
 
     .. versionadded:: 1.4.0
@@ -212,3 +226,116 @@ class DeprecatedModuleFinder(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError(msg)
 
         return None
+
+
+class DeprecatedModuleFinder(importlib.abc.MetaPathFinder):
+    """Meta path finder to intercept imports of deprecated modules."""
+
+    def __init__(self, mapping, attributes=None):
+        self.mapping = mapping
+        self.attributes = attributes or {}
+
+    def find_spec(self, fullname, path, target=None):
+        # Case 1: renamed or removed module.
+        if fullname in self.mapping:
+            info = self.mapping[fullname]
+
+            if "new" in info:
+                new_name = info["new"]
+                module = importlib.import_module(new_name)
+                sys.modules[fullname] = module
+
+                msg = f"Module '{fullname}' is deprecated; use '{new_name}' instead."
+                if info.get("reason"):
+                    msg += f" Reason: {info['reason']}"
+
+                warnings.warn(
+                    msg,
+                    PyPopModuleRenameDeprecationWarning,
+                    stacklevel=4,
+                )
+
+                return module.__spec__
+
+            if "removed" in info:
+                msg = f"Module '{fullname}' was removed in PyPop {info['removed']}."
+                if info.get("reason"):
+                    msg += f" {info['reason']}"
+                raise ModuleNotFoundError(msg)
+
+            return None
+
+        # Case 2: module containing deprecated attributes.
+        attribute_modules = {name.rpartition(".")[0] for name in self.attributes}
+
+        if fullname in attribute_modules:
+            spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
+
+            if spec is not None and spec.loader is not None:
+                spec.loader = DeprecatedAttributeLoader(spec.loader, self.attributes)
+
+            return spec
+
+        return None
+
+
+class DeprecatedAttributeModule(types.ModuleType):
+    """Module supporting deprecated attribute aliases."""
+
+    def __getattr__(self, name):
+        fullname = f"{self.__name__}.{name}"
+        info = self.__deprecated_attributes__.get(fullname)
+
+        if info is None:
+            msg = f"module {self.__name__!r} has no attribute {name!r}"
+            raise AttributeError(msg)
+
+        if "new" in info:
+            new_name = info["new"]
+            module_name, _, attribute_name = new_name.rpartition(".")
+            module = importlib.import_module(module_name)
+            attribute = getattr(module, attribute_name)
+
+            msg = f"'{fullname}' is deprecated; use '{new_name}' instead."
+            if info.get("reason"):
+                msg += f" Reason: {info['reason']}"
+
+            warnings.warn(
+                msg,
+                PyPopAttributeDeprecationWarning,
+                stacklevel=2,
+            )
+
+            # Cache the alias on the module.
+            setattr(self, name, attribute)
+            return attribute
+
+        if "removed" in info:
+            msg = f"'{fullname}' was removed in PyPop {info['removed']}."
+            if info.get("reason"):
+                msg += f" {info['reason']}"
+            raise AttributeError(msg)
+
+        msg_0 = f"module {self.__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg_0)
+
+
+class DeprecatedAttributeLoader(importlib.abc.Loader):
+    """Loader that enables deprecated attribute aliases after module loading."""
+
+    def __init__(self, loader, attributes):
+        self.loader = loader
+        self.attributes = attributes
+
+    def create_module(self, spec):
+        if hasattr(self.loader, "create_module"):
+            return self.loader.create_module(spec)
+        return None
+
+    def exec_module(self, module):
+        self.loader.exec_module(module)
+        module.__class__ = DeprecatedAttributeModule
+        module.__deprecated_attributes__ = self.attributes
+
+    def __getattr__(self, name):
+        return getattr(self.loader, name)

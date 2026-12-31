@@ -112,12 +112,13 @@ from ._deprecations import (
 from ._deprecations import (
     PyPopModuleRenameDeprecationWarning as PyPopModuleRenameDeprecationWarning,
 )
-from ._deprecations import (
-    deprecated_modules as _deprecated_modules,
-)
+from ._deprecations import deprecated_attributes as _deprecated_attributes
+from ._deprecations import deprecated_modules as _deprecated_modules
 
 # insert finder at the very start of meta_path
-sys.meta_path.insert(0, _DeprecatedModuleFinder(_deprecated_modules))
+sys.meta_path.insert(
+    0, _DeprecatedModuleFinder(_deprecated_modules, _deprecated_attributes)
+)
 
 logger = logging.getLogger("pypop")
 """Package-wide logger used throughout a PyPop run.
