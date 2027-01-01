@@ -594,19 +594,23 @@ class StringMatrix(Sequence):
             return value.item()
         return value
 
-    def getGenotypes(self, key):
+    def getGenotypes(self, key, untypedAllele=None):
         """Get genotypes for one or more loci as :class:`~PyPop.datatypes.Genotype` objects.
+
+        .. versionadded:: 1.5.0
 
         Preserves the stored allele order from the matrix without sorting.
 
         Args:
            key (str): a single locus name (e.g. ``"A"``) or colon-separated
             locus names (e.g. ``"A:B"``).
+           untypedAllele (str, optional): if provided, omit any row containing
+            this untyped allele designator at any requested locus (default: ``None``).
 
         Returns:
            list: for a single locus, a list of :class:`~PyPop.datatypes.Genotype`
-           instances (one per row); for multiple loci, a list of tuples of
-           :class:`~PyPop.datatypes.Genotype` instances (one tuple per row).
+           instances (one per kept row); for multiple loci, a list of tuples of
+           :class:`~PyPop.datatypes.Genotype` instances (one tuple per kept row).
 
         Raises:
            KeyError: if ``key`` is not a string or references an unknown locus.
@@ -628,24 +632,120 @@ class StringMatrix(Sequence):
 
         if len(col_pairs) == 1:
             col1, col2 = col_pairs[0]
-            return [
-                Genotype(
+            result = []
+            for row in range(self.rowCount):
+                genotype = Genotype(
                     self._unwrap_cell(self.array[row, col1]),
                     self._unwrap_cell(self.array[row, col2]),
                 )
-                for row in range(self.rowCount)
-            ]
+                if untypedAllele is not None and untypedAllele in genotype:
+                    continue
+                result.append(genotype)
+            return result
 
-        return [
-            tuple(
+        result = []
+        for row in range(self.rowCount):
+            row_genotypes = tuple(
                 Genotype(
                     self._unwrap_cell(self.array[row, col1]),
                     self._unwrap_cell(self.array[row, col2]),
                 )
                 for col1, col2 in col_pairs
             )
-            for row in range(self.rowCount)
-        ]
+            if untypedAllele is not None and any(
+                untypedAllele in genotype for genotype in row_genotypes
+            ):
+                continue
+            result.append(row_genotypes)
+        return result
+
+    def _row_genotypes(self, key=None, untypedAllele=None):
+        """Return per-row tuples of :class:`~PyPop.datatypes.Genotype` across loci."""
+        if key is None:
+            if not self.colList:
+                return []
+            key = ":".join(self.colList)
+        rows = self.getGenotypes(key, untypedAllele=untypedAllele)
+        if ":" not in key:
+            return [(genotype,) for genotype in rows]
+        return rows
+
+    def getHaplotypePairs(self, key=None, untypedAllele=None):
+        """Get all compatible unordered haplotype pairs for each complete subject.
+
+        .. versionadded:: 1.5.0
+
+        For each subject without missing alleles (when ``untypedAllele`` is
+        specified), enumerates all unordered pairs of multi-locus haplotypes
+        consistent with that subject's genotypes across the requested loci.
+        Each haplotype is represented as a tuple of alleles in locus order.
+
+        Args:
+           key (str, optional): colon-separated locus names (e.g. ``"A:B"``).
+            If omitted, all loci in ``self.colList`` are used.
+           untypedAllele (str, optional): if provided, exclude subjects with
+            this untyped allele designator at any requested locus (default: ``None``).
+
+        Returns:
+           list: a list (one entry per included subject) of lists of
+           ``(hap1, hap2)`` pairs, where each haplotype is a tuple of alleles.
+
+        """
+        all_pairs = []
+        for row in self._row_genotypes(key=key, untypedAllele=untypedAllele):
+            pairs = [((), ())]
+            first_het_seen = False
+            for genotype in row:
+                a1, a2 = genotype
+                if genotype.is_homozygote():
+                    pairs = [((*h1, a1), (*h2, a1)) for h1, h2 in pairs]
+                elif not first_het_seen:
+                    # Fix orientation at the first heterozygous locus so
+                    # symmetric pairs (h1, h2) and (h2, h1) are not duplicated.
+                    first_het_seen = True
+                    pairs = [((*h1, a1), (*h2, a2)) for h1, h2 in pairs]
+                else:
+                    pairs = [
+                        ((*h1, x), (*h2, y))
+                        for h1, h2 in pairs
+                        for x, y in ((a1, a2), (a2, a1))
+                    ]
+            all_pairs.append(pairs)
+        return all_pairs
+
+    def getUniqueHaplos(self, key=None, untypedAllele=None):
+        """Get naturally sorted list of unique compatible haplotypes.
+
+        .. versionadded:: 1.5.0
+
+        Multi-locus analog of :meth:`getUniqueAlleles`: collects every distinct
+        multi-locus haplotype compatible with the subjects in the matrix
+        (excluding subjects with missing alleles when ``untypedAllele`` is
+        provided), returning each haplotype as a tuple of allele strings.
+
+        Args:
+           key (str, optional): colon-separated locus names (e.g. ``"A:B"``).
+            If omitted, all loci in ``self.colList`` are used.
+           untypedAllele (str, optional): if provided, exclude subjects with
+            this untyped allele designator at any requested locus (default: ``None``).
+
+        Returns:
+           list: list of unique haplotype tuples of allele strings sorted using
+           natural sort across loci.
+
+        """
+        unique_haplos = {
+            tuple(str(allele) for allele in hap)
+            for subject_pairs in self.getHaplotypePairs(
+                key=key, untypedAllele=untypedAllele
+            )
+            for pair in subject_pairs
+            for hap in pair
+        }
+        return sorted(
+            unique_haplos,
+            key=lambda hap: tuple(natural_sort_key(allele) for allele in hap),
+        )
 
     def getUniqueAlleles(self, key):
         """Get naturally sorted list of unique alleles.
@@ -708,25 +808,32 @@ class StringMatrix(Sequence):
 
         return newMatrix
 
-    def countPairs(self):
+    def countPairs(self, untypedAllele=None):
         """Count all possible pairs of haplotypes for each matrix row.
 
         Warning:
           This does *not* do any involved handling of missing data as
           per ``geno.count.pairs`` from R ``haplo.stats`` module.
 
+        Args:
+          untypedAllele (str, optional): if provided, omit subjects containing
+           this untyped allele designator at any locus (default: ``None``).
+
         Returns:
-          list: each element is the number of pairs in row order
+          list: each element is the number of compatible haplotype pairs in
+          row order (equal to ``len(pairs)`` from :meth:`getHaplotypePairs`,
+          computed in O(loci) per subject without materializing all pairs).
 
         """
-        het_counts = [0] * self.rowCount
-        for colName in self.colList:
-            for row, genotype in enumerate(self.getGenotypes(colName)):
-                if not genotype.is_homozygote():
-                    het_counts[row] += 1
+        if not self.colList:
+            return [1] * self.rowCount
 
+        rows = self._row_genotypes(untypedAllele=untypedAllele)
         # equivalent of R: n.pairs = 2^(ifelse(n.het == 0, 1, n.het) - 1)
-        return [1 << max(n_het - 1, 0) for n_het in het_counts]
+        return [
+            1 << max(sum(not genotype.is_homozygote() for genotype in row) - 1, 0)
+            for row in rows
+        ]
 
     def flattenCols(self):
         """Flatten columns into a single list.

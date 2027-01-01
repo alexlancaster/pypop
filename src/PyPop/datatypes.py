@@ -43,6 +43,8 @@ from PyPop import logger
 class Genotype(Sequence):
     """Immutable representation of a diploid genotype with optional phase metadata.
 
+    .. versionadded:: 1.5.0
+
     Stores a pair of allele identifiers ``(allele1, allele2)`` in their original
     input order without relying on a string delimiter, and records phasing state
     explicitly so callers can represent:

@@ -274,6 +274,99 @@ def test_genotypes_and_stringmatrix_use_genotype():
     assert genotypes.getLocusData()["A"] == locus_data
 
 
+def test_stringmatrix_haplotype_pairs_and_unique_haplos():
+    # Same 5-subject dataset as test_CountPairs_Small / test_Haplostats_PyPopStringMatrix
+    geno = StringMatrix(5, ["DRB", "B"])
+    geno[0, "DRB"] = ("4", "11")
+    geno[1, "DRB"] = ("2", "7")
+    geno[2, "DRB"] = ("1", "13")
+    geno[3, "DRB"] = ("7", "7")
+    geno[4, "DRB"] = ("8", "11")
+    geno[0, "B"] = ("62", "61")
+    geno[1, "B"] = ("7", "44")
+    geno[2, "B"] = ("27", "62")
+    geno[3, "B"] = ("7", "44")
+    geno[4, "B"] = ("51", "55")
+
+    pairs = geno.getHaplotypePairs()
+    assert [len(p) for p in pairs] == geno.countPairs() == [2, 2, 2, 1, 2]
+    assert pairs[0] == [
+        (("4", "62"), ("11", "61")),
+        (("4", "61"), ("11", "62")),
+    ]
+    assert pairs[3] == [(("7", "7"), ("7", "44"))]
+
+    assert geno.getUniqueHaplos() == [
+        ("1", "27"),
+        ("1", "62"),
+        ("2", "7"),
+        ("2", "44"),
+        ("4", "61"),
+        ("4", "62"),
+        ("7", "7"),
+        ("7", "44"),
+        ("8", "51"),
+        ("8", "55"),
+        ("11", "51"),
+        ("11", "55"),
+        ("11", "61"),
+        ("11", "62"),
+        ("13", "27"),
+        ("13", "62"),
+    ]
+
+    # Test missing-allele filtering, homozygotes, extra metadata, 3 loci, and delimiters.
+    mat = StringMatrix(4, ["A", "B", "C"], extraList=["ID"])
+    mat[0, "ID"] = "S1"
+    mat[1, "ID"] = "S2"
+    mat[2, "ID"] = "S3"
+    mat[3, "ID"] = "S4"
+    # S1: homozygous at all 3 loci -> 1 pair, 1 unique haplotype
+    mat[0, "A"] = ("01~01", "01~01")
+    mat[0, "B"] = ("07~01", "07~01")
+    mat[0, "C"] = ("03~01", "03~01")
+    # S2: heterozygous at all 3 loci -> 4 pairs, 8 unique haplotypes
+    mat[1, "A"] = ("01~01", "02~01")
+    mat[1, "B"] = ("07~01", "08~01")
+    mat[1, "C"] = ("03~01", "04~01")
+    # S3: missing at locus B -> excluded when untypedAllele="****"
+    mat[2, "A"] = ("09~01", "10~01")
+    mat[2, "B"] = ("****", "07~01")
+    mat[2, "C"] = ("03~01", "04~01")
+    # S4: heterozygous at 1 locus -> 1 pair
+    mat[3, "A"] = ("01~01", "01~01")
+    mat[3, "B"] = ("07~01", "07~01")
+    mat[3, "C"] = ("03~01", "05~01")
+
+    assert len(mat.getGenotypes("A", untypedAllele="****")) == 4
+    assert len(mat.getGenotypes("B", untypedAllele="****")) == 3
+    assert len(mat.getGenotypes("A:B:C", untypedAllele="****")) == 3
+
+    complete_pairs = mat.getHaplotypePairs(untypedAllele="****")
+    assert [len(p) for p in complete_pairs] == mat.countPairs(untypedAllele="****")
+    assert [len(p) for p in complete_pairs] == [1, 4, 1]
+    assert complete_pairs[0] == [
+        (("01~01", "07~01", "03~01"), ("01~01", "07~01", "03~01"))
+    ]
+
+    haplos_ab = mat.getUniqueHaplos("A:B", untypedAllele="****")
+    assert haplos_ab == [
+        ("01~01", "07~01"),
+        ("01~01", "08~01"),
+        ("02~01", "07~01"),
+        ("02~01", "08~01"),
+    ]
+    assert ("09~01", "****") not in haplos_ab
+
+    # Single-locus getUniqueHaplos aligns with getUniqueAlleles.
+    assert mat.getUniqueHaplos("A", untypedAllele="****") == [
+        ("01~01",),
+        ("02~01",),
+        ("09~01",),
+        ("10~01",),
+    ]
+
+
 @pytest.mark.parametrize(
     ("allele_a", "allele_b", "allele_c"),
     [
@@ -507,19 +600,17 @@ def test_chen_statistic_accepts_genotype_and_tuple_with_tilde():
 
 def test_select_emhaplofreq_separator():
     # Normal alleles without GENOTYPE_SEPARATOR reuse GENOTYPE_SEPARATOR directly.
-    normal = [(Genotype("01:01", "02:01"), Genotype("07:01", "08:01"))]
+    normal = [["01:01", "02:01", "07:01", "08:01"]]
     assert _select_emhaplofreq_separator(normal) == GENOTYPE_SEPARATOR
 
     # Alleles containing GENOTYPE_SEPARATOR fall back to an unused control byte.
-    with_tilde = [(Genotype("01~01", "02~01"), Genotype("07~01", "08~01"))]
+    with_tilde = [["01~01", "02~01", "07~01", "08~01"]]
     sep = _select_emhaplofreq_separator(with_tilde)
     assert sep == _EMHAPLOFREQ_FALLBACK_SEPARATORS[0]
     assert sep != GENOTYPE_SEPARATOR
 
     # If the first fallback separator is also present, pick the next unused one.
-    with_first_fallback = [
-        (Genotype(f"01~{_EMHAPLOFREQ_FALLBACK_SEPARATORS[0]}", "02"),)
-    ]
+    with_first_fallback = [[f"01~{_EMHAPLOFREQ_FALLBACK_SEPARATORS[0]}", "02"]]
     assert (
         _select_emhaplofreq_separator(with_first_fallback)
         == _EMHAPLOFREQ_FALLBACK_SEPARATORS[1]
@@ -528,7 +619,7 @@ def test_select_emhaplofreq_separator():
     # Exhausting all candidate separators raises ValueError.
     all_used = "".join((GENOTYPE_SEPARATOR, *_EMHAPLOFREQ_FALLBACK_SEPARATORS))
     with pytest.raises(ValueError, match="collision-free"):
-        _select_emhaplofreq_separator([(Genotype(all_used, all_used),)])
+        _select_emhaplofreq_separator([[all_used, all_used]])
 
 
 @pytest.mark.parametrize(
