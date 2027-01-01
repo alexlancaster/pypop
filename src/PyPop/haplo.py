@@ -59,6 +59,56 @@ from PyPop.utils import (
     critical_exit,
 )
 
+_EMHAPLOFREQ_FALLBACK_SEPARATORS = (
+    "\x1f",  # ASCII Unit Separator
+    "\x1e",  # ASCII Record Separator
+    "\x1d",  # ASCII Group Separator
+    "\x1c",  # ASCII File Separator
+    *(
+        chr(code)
+        for code in range(1, 32)
+        if chr(code) not in "\t\n\v\f\r\x1c\x1d\x1e\x1f"
+    ),
+)
+
+
+def _select_emhaplofreq_separator(rows):
+    """Select a single-byte separator not present in any allele string.
+
+    The ``_Emhaplofreq`` C extension expects a single-byte delimiter appended
+    to each allele when building haplotype strings internally.  When no allele
+    contains ``GENOTYPE_SEPARATOR`` (and ``GENOTYPE_SEPARATOR`` matches
+    ``GENOTYPE_TERMINATOR``), that separator is reused directly at the C
+    boundary.  Otherwise an unused single-byte ASCII control character is
+    selected so alleles containing ``GENOTYPE_SEPARATOR`` are not split by the
+    C extension, and the separator is translated back to ``GENOTYPE_SEPARATOR``
+    in the emitted XML.
+
+    Args:
+        rows (list): 2D sequence of per-individual allele values.
+
+    Returns:
+        str: a single-byte separator character guaranteed not to appear in any
+            allele of ``rows``.
+
+    Raises:
+        ValueError: if no collision-free single-byte separator is available.
+    """
+    alleles = {str(allele) for row in rows for allele in row}
+    if (
+        len(GENOTYPE_SEPARATOR) == 1
+        and GENOTYPE_SEPARATOR == GENOTYPE_TERMINATOR
+        and all(GENOTYPE_SEPARATOR not in allele for allele in alleles)
+    ):
+        return GENOTYPE_SEPARATOR
+
+    for candidate in _EMHAPLOFREQ_FALLBACK_SEPARATORS:
+        if all(candidate not in allele for allele in alleles):
+            return candidate
+
+    msg = "Unable to find a collision-free single-byte separator for _Emhaplofreq"
+    raise ValueError(msg)
+
 
 class Haplo:
     """Estimating haplotypes given genotype data.
@@ -213,25 +263,20 @@ class Emhaplofreq(Haplo):
             logger.debug("%d %d", lociCount, self._Emhaplofreq.MAX_LOCI)
 
             if lociCount <= self._Emhaplofreq.MAX_LOCI:
-                # filter-out all individual untyped at any position
-                # subMatrix = appendTo2dList(self.matrix.filterOut(group, self.untypedAllele), ':')
-                subMatrix = appendTo2dList(
-                    self.matrix.filterOut(group, self.untypedAllele), GENOTYPE_SEPARATOR
-                )
+                # filter-out all individuals untyped at any position while keeping
+                # alleles un-delimited until the C extension boundary
+                filtered_rows = self.matrix.filterOut(group, self.untypedAllele)
 
                 # calculate the new number of individuals emhaplofreq is
                 # being run on
-                groupNumIndiv = len(subMatrix)
+                groupNumIndiv = len(filtered_rows)
 
                 if logger.isEnabledFor(logging.DEBUG):
                     logger.debug("key for matrix: %s", group)
-                    logger.debug("subMatrix: %s", subMatrix)
+                    logger.debug("filtered_rows: %s", filtered_rows)
                     logger.debug("dump matrix in form for command-line input")
-                    for line in range(len(subMatrix)):
-                        theline = subMatrix[line]
-                        outLine = "dummyid "
-                        for allele in range(len(theline)):
-                            outLine += f"{theline[allele]} "
+                    for row in filtered_rows:
+                        outLine = "dummyid " + " ".join(str(allele) for allele in row)
                         logger.debug(outLine)
 
                 fp.write("\n")
@@ -249,16 +294,18 @@ class Emhaplofreq(Haplo):
                 else:
                     lociAttr = f'loci="{group}"'
 
-                # check maximum length of allele
+                # check maximum allele byte length against C NAME_LEN buffer
+                # (reserving 1 byte for the C separator and 1 byte for NUL)
+                maxAllowedLength = self._Emhaplofreq.NAME_LEN - 2
                 maxAlleleLength = 0
-                for line in range(len(subMatrix)):
-                    theline = subMatrix[line]
-                    for allelePos in range(len(theline)):
-                        allele = theline[allelePos]
-                        maxAlleleLength = max(len(allele), maxAlleleLength)
-                        if len(allele) > (self._Emhaplofreq.NAME_LEN) - 2:
+                for row in filtered_rows:
+                    for allele in row:
+                        allele_str = str(allele)
+                        allele_len = len(allele_str.encode("utf-8"))
+                        maxAlleleLength = max(allele_len, maxAlleleLength)
+                        if allele_len > maxAllowedLength:
                             print(
-                                f"WARNING: '{allele}' ({len(allele)}) exceeds max allele length ({self._Emhaplofreq.NAME_LEN - 2}) for LD and haplo est in {lociAttr}"
+                                f"WARNING: '{allele_str}' ({allele_len}) exceeds max allele length ({maxAllowedLength}) for LD and haplo est in {lociAttr}"
                             )
 
                 if groupNumIndiv > self._Emhaplofreq.MAX_ROWS:
@@ -276,13 +323,13 @@ class Emhaplofreq(Haplo):
                         )
                     )
                     continue
-                if maxAlleleLength > (self._Emhaplofreq.NAME_LEN - 2):
+                if maxAlleleLength > maxAllowedLength:
                     fp.write(
                         '<group {} role="max-allele-length-exceeded" {} {}>{}</group>{}'.format(
                             modeAttr,
                             lociAttr,
                             haploAttr,
-                            self._Emhaplofreq.NAME_LEN - 2,
+                            maxAllowedLength,
                             "\n",
                         )
                     )
@@ -315,6 +362,11 @@ class Emhaplofreq(Haplo):
                 )
                 fp.write("\n")
 
+                # select a collision-free single-byte separator and append it
+                # only at the C extension boundary
+                c_sep = _select_emhaplofreq_separator(filtered_rows)
+                subMatrix = appendTo2dList(filtered_rows, appendStr=c_sep)
+
                 with TemporaryDirectory() as tmp:
                     # generates temporary directory and filename, and cleans-up after block ends
                     # need to convert from pathlib to string for C function
@@ -333,14 +385,17 @@ class Emhaplofreq(Haplo):
                         numPermuInitCond,
                         permutationPrintFlag,
                         testing,
-                        GENOTYPE_SEPARATOR,
-                        GENOTYPE_TERMINATOR,
+                        c_sep,
+                        c_sep,
                     )
 
                     # read the generated contents of the temporary XML file
                     with open(xml_tmp_filename) as tmp_fp:
+                        xml_output = tmp_fp.read()
+                        if c_sep != GENOTYPE_SEPARATOR:
+                            xml_output = xml_output.replace(c_sep, GENOTYPE_SEPARATOR)
                         # copy XML output file to our StringIO
-                        fp.write(tmp_fp.read())
+                        fp.write(xml_output)
 
                 fp.write("</group>")
 
@@ -968,11 +1023,10 @@ class Haplostats(Haplo):
         self.stream.writeln()
 
         for i in range(n_u_hap):
-            hapname = ""
-            for j in range(n_loci):
-                hapname += f"{haplotype[i, j]}"
-                if j < n_loci - 1:
-                    hapname += GENOTYPE_SEPARATOR
+            # retain GENOTYPE_SEPARATOR only when formatting XML haplotype names
+            hapname = GENOTYPE_SEPARATOR.join(
+                f"{haplotype[i, j]}" for j in range(n_loci)
+            )
 
             self.stream.opentag("haplotype", name=hapname)
             self.stream.tagContents("frequency", str(hap_prob[i]))

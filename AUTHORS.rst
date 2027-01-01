@@ -14,6 +14,11 @@ PyPop contributors
      - ORCiD
      - Affiliation
      - Contribution
+   * - `Junhao Chen <https://yisuanwang.github.io/>`__
+     -
+     - SIGS, Tsinghua University
+     - Removed hardcoded genotype separator dependency from the
+       Hardy-Weinberg module by introducing the ``Genotype`` data type.
    * - Karl Kornel
      - `0000-0001-5847-5330 <https://orcid.org/0000-0001-5847-5330>`_
      - Stanford Research Computing Center
